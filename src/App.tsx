@@ -1,0 +1,1527 @@
+import {ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  Circle,
+  FileCode2,
+  Hash,
+  ImagePlus,
+  Lock,
+  LogOut,
+  Pencil,
+  Plus,
+  Save,
+  Search,
+  Square,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
+import {ExportHtmlModal} from './components/ExportHtmlModal';
+import {
+  CanvasTool,
+  NormalizedArrow,
+  NormalizedMarker,
+  NormalizedShape,
+  StepCanvasStage,
+} from './components/StepCanvasStage';
+import {
+  checkLogin,
+  deleteGuide,
+  getGuides,
+  isAppsScriptHosted,
+  saveGuide,
+  uploadImageToDrive,
+} from './services/appsScriptClient';
+import {GuideStep, SavedGuide} from './utils/appsScriptTemplates';
+
+const PAGE_WALLPAPER = '/src/assets/images/panoramic_forestscape_wallpaper_1796950091929.jpg';
+const SAMPLE_IMAGE = '/assets/aistudio/vortex-bp-hero_423c927b.jpg';
+const COMPANY_LOGO =
+  '/assets/aistudio/92bb4d05-430d-42b7-8767-6bf4f173414e_removalai_preview_55971c76.png';
+
+const COLOR_SWATCHES: {label: string; value: string}[] = [
+  {label: 'Red', value: 'var(--arrow-red)'},
+  {label: 'Gold', value: 'var(--accent-gold)'},
+  {label: 'Green', value: 'var(--brand-green-hover)'},
+  {label: 'White', value: 'var(--text-main)'},
+];
+
+const TOOL_OPTIONS: {value: CanvasTool; label: string}[] = [
+  {value: 'arrow', label: 'Arrow'},
+  {value: 'number', label: 'Number Marker'},
+  {value: 'circle', label: 'Circle'},
+  {value: 'square', label: 'Square'},
+];
+
+type PortalSection = 'public' | 'admin' | 'editor';
+
+function createBlankStep(stepNumber: number): GuideStep {
+  return {
+    id: `step-${Date.now()}-${stepNumber}`,
+    title: `Step ${stepNumber}: Action Title`,
+    instructions: '',
+    imageSrc: null,
+    imageName: '',
+    imgWidth: 1600,
+    imgHeight: 900,
+    arrows: [],
+    markers: [],
+    shapes: [],
+  };
+}
+
+export default function App() {
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [activeSection, setActiveSection] = useState<PortalSection>('public');
+
+  // Guides loaded from Google Sheets (or in-memory runtime bridge outside Apps Script)
+  const [guides, setGuides] = useState<SavedGuide[]>([]);
+  const [guidesLoading, setGuidesLoading] = useState(true);
+  const [guidesError, setGuidesError] = useState('');
+
+  // Public Portal state
+  const [publicSearch, setPublicSearch] = useState('');
+  const [readingGuideId, setReadingGuideId] = useState<string | null>(null);
+
+  // Login Modal state
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
+
+  // Editor Workspace state
+  const [editingGuideId, setEditingGuideId] = useState<string | null>(null);
+  const [guideTitle, setGuideTitle] = useState('');
+  const [steps, setSteps] = useState<GuideStep[]>([createBlankStep(1)]);
+  const [activeDrawStepId, setActiveDrawStepId] = useState<string | null>(null);
+  const [stepTools, setStepTools] = useState<Record<string, CanvasTool>>({});
+  const [stepColors, setStepColors] = useState<Record<string, string>>({});
+  const [uploadingSteps, setUploadingSteps] = useState<Record<string, boolean>>({});
+  const [uploadErrors, setUploadErrors] = useState<Record<string, string>>({});
+  const [savingGuide, setSavingGuide] = useState(false);
+  const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
+  const [saveFeedback, setSaveFeedback] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+
+  // Shared UI state
+  const [wallpaperLoaded, setWallpaperLoaded] = useState(true);
+  const [logoLoaded, setLogoLoaded] = useState(true);
+  const [exportOpen, setExportOpen] = useState(false);
+
+  const stepSeqRef = useRef(2);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const refreshGuides = useCallback(async () => {
+    setGuidesLoading(true);
+    setGuidesError('');
+    try {
+      const rows = await getGuides();
+      setGuides(rows);
+    } catch (err) {
+      setGuidesError(
+        err instanceof Error ? err.message : 'Unable to fetch guides from Google Sheets.',
+      );
+    } finally {
+      setGuidesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshGuides();
+  }, [refreshGuides]);
+
+  const readingGuide = useMemo(
+    () => guides.find((g) => g.id === readingGuideId) ?? null,
+    [guides, readingGuideId],
+  );
+
+  const filteredPublicGuides = useMemo(() => {
+    const q = publicSearch.trim().toLowerCase();
+    if (!q) return guides;
+    return guides.filter(
+      (g) =>
+        g.title.toLowerCase().includes(q) ||
+        g.steps.some(
+          (s) =>
+            s.title.toLowerCase().includes(q) || s.instructions.toLowerCase().includes(q),
+        ),
+    );
+  }, [guides, publicSearch]);
+
+  function handleOpenLogin() {
+    setLoginError('');
+    setLoginModalOpen(true);
+  }
+
+  async function handleLoginSubmit(e: FormEvent) {
+    e.preventDefault();
+    setLoginError('');
+    setLoginLoading(true);
+    try {
+      const valid = await checkLogin(username.trim(), password);
+      if (valid) {
+        setIsAdmin(true);
+        setLoginModalOpen(false);
+        setUsername('');
+        setPassword('');
+        setReadingGuideId(null);
+        setActiveSection('admin');
+      } else {
+        setLoginError(
+          isAppsScriptHosted()
+            ? 'Invalid username or password in Credentials sheet.'
+            : 'Invalid username or password.',
+        );
+      }
+    } catch (err) {
+      setLoginError(
+        err instanceof Error ? err.message : 'Unable to verify credentials with Google Sheets.',
+      );
+    } finally {
+      setLoginLoading(false);
+    }
+  }
+
+  function handleLogout() {
+    setIsAdmin(false);
+    setActiveDrawStepId(null);
+    setReadingGuideId(null);
+    setActiveSection('public');
+  }
+
+  function handleCreateNewGuide() {
+    setEditingGuideId(null);
+    setGuideTitle('');
+    stepSeqRef.current = 1;
+    setSteps([createBlankStep(1)]);
+    setActiveDrawStepId(null);
+    setStepTools({});
+    setStepColors({});
+    setUploadErrors({});
+    setSaveFeedback(null);
+    setActiveSection('editor');
+  }
+
+  function handleEditGuide(guide: SavedGuide) {
+    setEditingGuideId(guide.id);
+    setGuideTitle(guide.title);
+    const clonedSteps: GuideStep[] =
+      guide.steps && guide.steps.length > 0
+        ? guide.steps.map((s) => ({
+            ...s,
+            arrows: s.arrows ? [...s.arrows] : [],
+            markers: s.markers ? [...s.markers] : [],
+            shapes: s.shapes ? [...s.shapes] : [],
+          }))
+        : [createBlankStep(1)];
+    stepSeqRef.current = clonedSteps.length + 1;
+    setSteps(clonedSteps);
+    setActiveDrawStepId(null);
+    setStepTools({});
+    setStepColors({});
+    setUploadErrors({});
+    setSaveFeedback(null);
+    setActiveSection('editor');
+  }
+
+  async function handleDeleteGuide(guideId: string) {
+    setDeletingIds((prev) => ({...prev, [guideId]: true}));
+    try {
+      await deleteGuide(guideId);
+      if (readingGuideId === guideId) {
+        setReadingGuideId(null);
+      }
+      await refreshGuides();
+    } catch (err) {
+      setGuidesError(err instanceof Error ? err.message : 'Failed to delete guide.');
+    } finally {
+      setDeletingIds((prev) => ({...prev, [guideId]: false}));
+    }
+  }
+
+  async function handlePublishSaveGuide() {
+    const trimmedTitle = guideTitle.trim();
+    if (!trimmedTitle) {
+      setSaveFeedback({type: 'err', text: 'Please enter a Guide Name before publishing.'});
+      titleInputRef.current?.focus();
+      return;
+    }
+
+    const packagedSteps: GuideStep[] = steps.map((s) => ({
+      ...s,
+      arrows: s.arrows || [],
+      markers: s.markers || [],
+      shapes: s.shapes || [],
+    }));
+
+    setSavingGuide(true);
+    setSaveFeedback(null);
+    try {
+      const res = await saveGuide(editingGuideId, trimmedTitle, packagedSteps);
+      if (res?.id) {
+        setEditingGuideId(res.id);
+      }
+      await refreshGuides();
+      setSaveFeedback({
+        type: 'ok',
+        text: isAppsScriptHosted()
+          ? 'Saved to Google Sheets'
+          : 'Published to portal (Google Sheets sync ready in Apps Script)',
+      });
+      setTimeout(() => {
+        setSaveFeedback((curr) => (curr?.type === 'ok' ? null : curr));
+      }, 2800);
+    } catch (err) {
+      setSaveFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save guide to Google Sheets.',
+      });
+    } finally {
+      setSavingGuide(false);
+    }
+  }
+
+  function handleCancelEditing() {
+    setActiveDrawStepId(null);
+    setSaveFeedback(null);
+    setActiveSection('admin');
+  }
+
+  function handleAddStep() {
+    stepSeqRef.current += 1;
+    setSteps((prev) => [...prev, createBlankStep(prev.length + 1)]);
+  }
+
+  function handleRemoveStep(stepId: string) {
+    setSteps((prev) => (prev.length <= 1 ? prev : prev.filter((s) => s.id !== stepId)));
+    if (activeDrawStepId === stepId) {
+      setActiveDrawStepId(null);
+    }
+  }
+
+  function handleUpdateStep(stepId: string, patch: Partial<GuideStep>) {
+    setSteps((prev) => prev.map((s) => (s.id === stepId ? {...s, ...patch} : s)));
+  }
+
+  function handleStepImageUpload(stepId: string, e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingSteps((prev) => ({...prev, [stepId]: true}));
+    setUploadErrors((prev) => ({...prev, [stepId]: ''}));
+
+    const reader = new FileReader();
+    reader.onload = async (ev) => {
+      const result = ev.target?.result;
+      if (typeof result !== 'string') {
+        setUploadingSteps((prev) => ({...prev, [stepId]: false}));
+        return;
+      }
+
+      try {
+        const driveOrPreviewUrl = await uploadImageToDrive(result, file.name);
+        handleUpdateStep(stepId, {
+          imageSrc: driveOrPreviewUrl,
+          imageName: file.name,
+          arrows: [],
+          markers: [],
+          shapes: [],
+        });
+      } catch (err) {
+        setUploadErrors((prev) => ({
+          ...prev,
+          [stepId]: err instanceof Error ? err.message : 'Drive upload failed.',
+        }));
+      } finally {
+        setUploadingSteps((prev) => ({...prev, [stepId]: false}));
+      }
+    };
+    reader.onerror = () => {
+      setUploadingSteps((prev) => ({...prev, [stepId]: false}));
+      setUploadErrors((prev) => ({...prev, [stepId]: 'Could not read image file.'}));
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleLoadSampleForStep(stepId: string) {
+    setUploadErrors((prev) => ({...prev, [stepId]: ''}));
+    handleUpdateStep(stepId, {
+      imageSrc: SAMPLE_IMAGE,
+      imageName: 'metrio-campus-reference.jpg',
+      arrows: [],
+      markers: [],
+      shapes: [],
+    });
+  }
+
+  function handleRemoveStepImage(stepId: string) {
+    handleUpdateStep(stepId, {
+      imageSrc: null,
+      imageName: '',
+      arrows: [],
+      markers: [],
+      shapes: [],
+    });
+    if (activeDrawStepId === stepId) {
+      setActiveDrawStepId(null);
+    }
+    const inputEl = fileInputRefs.current[stepId];
+    if (inputEl) {
+      inputEl.value = '';
+    }
+  }
+
+  function getStepTool(stepId: string): CanvasTool {
+    return stepTools[stepId] ?? 'arrow';
+  }
+
+  function resolveCssVar(varExpr: string): string {
+    if (!varExpr.startsWith('var(')) return varExpr;
+    const varName = varExpr.slice(4, -1).trim();
+    return getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+  }
+
+  function getStepColor(stepId: string): string {
+    return stepColors[stepId] ?? (resolveCssVar('var(--arrow-red)') || 'red');
+  }
+
+  function handleSetStepColor(stepId: string, colorValue: string) {
+    const resolved = resolveCssVar(colorValue) || colorValue;
+    setStepColors((prev) => ({...prev, [stepId]: resolved}));
+  }
+
+  function handleAddArrow(stepId: string, arrow: NormalizedArrow) {
+    setSteps((prev) =>
+      prev.map((s) => (s.id === stepId ? {...s, arrows: [...s.arrows, arrow]} : s)),
+    );
+  }
+
+  function handleAddMarker(stepId: string, marker: NormalizedMarker) {
+    setSteps((prev) =>
+      prev.map((s) => (s.id === stepId ? {...s, markers: [...(s.markers || []), marker]} : s)),
+    );
+  }
+
+  function handleAddShape(stepId: string, shape: NormalizedShape) {
+    setSteps((prev) =>
+      prev.map((s) => (s.id === stepId ? {...s, shapes: [...(s.shapes || []), shape]} : s)),
+    );
+  }
+
+  function handleUndoAnnotation(stepId: string) {
+    const tool = getStepTool(stepId);
+    setSteps((prev) =>
+      prev.map((s) => {
+        if (s.id !== stepId) return s;
+        const arrows = s.arrows || [];
+        const markers = s.markers || [];
+        const shapes = s.shapes || [];
+
+        const candidates: {kind: 'arrow' | 'marker' | 'shape'; seq: number}[] = [];
+        if (arrows.length > 0) {
+          candidates.push({kind: 'arrow', seq: arrows[arrows.length - 1].seq ?? 0});
+        }
+        if (markers.length > 0) {
+          candidates.push({kind: 'marker', seq: markers[markers.length - 1].seq ?? 0});
+        }
+        if (shapes.length > 0) {
+          candidates.push({kind: 'shape', seq: shapes[shapes.length - 1].seq ?? 0});
+        }
+        if (candidates.length === 0) return s;
+
+        candidates.sort((a, b) => b.seq - a.seq);
+        const newest = candidates[0];
+        // If legacy items have no seq, respect active tool first
+        let targetKind = newest.kind;
+        if (newest.seq === 0) {
+          if (tool === 'number' && markers.length > 0) targetKind = 'marker';
+          else if ((tool === 'circle' || tool === 'square') && shapes.length > 0) {
+            targetKind = 'shape';
+          } else if (arrows.length > 0) targetKind = 'arrow';
+        }
+
+        if (targetKind === 'shape') return {...s, shapes: shapes.slice(0, -1)};
+        if (targetKind === 'marker') return {...s, markers: markers.slice(0, -1)};
+        return {...s, arrows: arrows.slice(0, -1)};
+      }),
+    );
+  }
+
+  function handleClearAnnotations(stepId: string) {
+    setSteps((prev) =>
+      prev.map((s) => (s.id === stepId ? {...s, arrows: [], markers: [], shapes: []} : s)),
+    );
+  }
+
+  function handleImageDims(stepId: string, w: number, h: number) {
+    setSteps((prev) =>
+      prev.map((s) =>
+        s.id === stepId && (s.imgWidth !== w || s.imgHeight !== h)
+          ? {...s, imgWidth: w, imgHeight: h}
+          : s,
+      ),
+    );
+  }
+
+  return (
+    <div className="relative min-h-screen w-full flex flex-col">
+      {/* Panoramic Forestscape Page Wallpaper */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-0 pointer-events-none select-none overflow-hidden"
+        style={{backgroundColor: 'var(--bg-base)'}}
+      >
+        {wallpaperLoaded && (
+          <img
+            src={PAGE_WALLPAPER}
+            alt=""
+            referrerPolicy="no-referrer"
+            onError={() => setWallpaperLoaded(false)}
+            className="w-full h-full object-cover object-center"
+          />
+        )}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, color-mix(in srgb, var(--bg-base) 56%, transparent) 0%, color-mix(in srgb, var(--bg-base) 74%, transparent) 55%, color-mix(in srgb, var(--bg-base) 86%, transparent) 100%)',
+          }}
+        />
+      </div>
+
+      {/* Corporate Branding Header */}
+      <header
+        className="relative z-10 w-full border-b"
+        style={{
+          background: 'var(--glass-bg)',
+          backdropFilter: 'blur(var(--blur-amount))',
+          WebkitBackdropFilter: 'blur(var(--blur-amount))',
+          borderColor: 'var(--glass-border)',
+          color: 'var(--text-main)',
+        }}
+      >
+        <div className="max-w-[1360px] mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between gap-6">
+          <button
+            type="button"
+            onClick={() => {
+              setReadingGuideId(null);
+              setActiveSection(isAdmin ? 'admin' : 'public');
+            }}
+            className="flex items-center gap-3.5 whitespace-nowrap shrink-0 cursor-pointer text-left"
+            style={{color: 'var(--text-main)'}}
+          >
+            <div
+              className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 grid place-items-center overflow-hidden p-1.5 rounded-full transition-transform duration-200 hover:scale-105"
+              style={{
+                background: 'var(--text-main)',
+                border: '2px solid var(--accent-gold)',
+                boxShadow:
+                  '0 0 0 3px var(--glass-border), 0 8px 20px color-mix(in srgb, var(--bg-base) 55%, transparent)',
+              }}
+            >
+              {logoLoaded ? (
+                <img
+                  src={COMPANY_LOGO}
+                  alt="Metrio Group logo"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoLoaded(false)}
+                  className="w-full h-full object-contain scale-105"
+                />
+              ) : (
+                <span className="font-bold text-lg" style={{color: 'var(--bg-base)'}}>
+                  M
+                </span>
+              )}
+            </div>
+            <span
+              className="text-xl sm:text-2xl font-bold tracking-tight whitespace-nowrap shrink-0"
+              style={{color: 'var(--accent-gold)'}}
+            >
+              Metrio Group
+            </span>
+          </button>
+
+          {isAdmin && (
+            <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+              <button
+                type="button"
+                onClick={() => {
+                  setReadingGuideId(null);
+                  setActiveSection('public');
+                }}
+                className="whitespace-nowrap shrink-0 cursor-pointer hover:underline underline-offset-4"
+                style={{
+                  color: activeSection === 'public' ? 'var(--text-main)' : 'var(--text-muted)',
+                }}
+              >
+                Public Portal
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSection('admin')}
+                className="whitespace-nowrap shrink-0 cursor-pointer hover:underline underline-offset-4"
+                style={{
+                  color: activeSection === 'admin' ? 'var(--text-main)' : 'var(--text-muted)',
+                }}
+              >
+                Admin Dashboard
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveSection('editor')}
+                className="whitespace-nowrap shrink-0 cursor-pointer hover:underline underline-offset-4"
+                style={{
+                  color: activeSection === 'editor' ? 'var(--text-main)' : 'var(--text-muted)',
+                }}
+              >
+                Editor Workspace
+              </button>
+            </nav>
+          )}
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {isAdmin ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                style={{color: 'var(--text-muted)'}}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Log Out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleOpenLogin}
+                className="px-3.5 py-2 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:underline underline-offset-4"
+                style={{
+                  color: 'var(--text-muted)',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid var(--glass-border)',
+                  background: 'transparent',
+                }}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Editor Login</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="relative z-10 max-w-[1360px] w-full mx-auto px-4 sm:px-8 pt-8 pb-20 flex-1">
+        {/* SECTION 1: PUBLIC PORTAL (#public-portal) */}
+        <div
+          id="public-portal"
+          style={{display: activeSection === 'public' ? 'block' : 'none'}}
+        >
+          {readingGuide ? (
+            /* Clean Read-Only Guide View (Zero Editing Tools) */
+            <div className="max-w-4xl mx-auto">
+              <button
+                type="button"
+                onClick={() => setReadingGuideId(null)}
+                className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 mb-6 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Knowledge Base</span>
+              </button>
+
+              <article className="glass-panel p-7 sm:p-10">
+                <div
+                  className="flex flex-wrap items-center gap-2 text-xs mb-3 tabular-nums"
+                  style={{color: 'var(--accent-gold)'}}
+                >
+                  <span className="label-kicker">Published Guide</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {new Date(readingGuide.createdAt).toLocaleDateString(undefined, {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {readingGuide.steps.length}{' '}
+                    {readingGuide.steps.length === 1 ? 'step' : 'steps'}
+                  </span>
+                </div>
+
+                <h1
+                  className="font-bold tracking-tight headline-balance mb-8"
+                  style={{
+                    color: 'var(--text-main)',
+                    fontSize: 'clamp(1.85rem, 3.5vw, 2.65rem)',
+                    lineHeight: 1.15,
+                  }}
+                >
+                  {readingGuide.title}
+                </h1>
+
+                <div className="space-y-8">
+                  {readingGuide.steps.map((step, idx) => (
+                    <section
+                      key={step.id}
+                      className="pt-7 border-t first:pt-0 first:border-t-0"
+                      style={{borderColor: 'var(--glass-border)'}}
+                    >
+                      <h2 className="label-kicker text-sm mb-3.5">
+                        {step.title.trim() || `Step ${idx + 1}`}
+                      </h2>
+
+                      {step.imageSrc && (
+                        <div className="mb-4">
+                          <StepCanvasStage
+                            stepId={`reader-${step.id}`}
+                            imageSrc={step.imageSrc}
+                            altText={step.title.trim() || `Step ${idx + 1} illustration`}
+                            arrows={step.arrows || []}
+                            markers={step.markers || []}
+                            shapes={step.shapes || []}
+                            drawMode={false}
+                          />
+                        </div>
+                      )}
+
+                      <p
+                        className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words"
+                        style={{color: 'var(--text-muted)'}}
+                      >
+                        {step.instructions.trim() || 'Follow the visual annotations shown above.'}
+                      </p>
+                    </section>
+                  ))}
+                </div>
+              </article>
+            </div>
+          ) : (
+            /* Public Knowledge Base Grid */
+            <div>
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-8">
+                <div>
+                  <p className="label-kicker mb-1.5">Metrio Group Knowledge Base</p>
+                  <h1
+                    className="font-bold tracking-tight headline-balance"
+                    style={{
+                      color: 'var(--text-main)',
+                      fontSize: 'clamp(1.85rem, 3.5vw, 2.6rem)',
+                      lineHeight: 1.12,
+                    }}
+                  >
+                    IT Support Guides
+                  </h1>
+                  <p
+                    className="text-sm sm:text-base mt-1.5 max-w-2xl"
+                    style={{color: 'var(--text-muted)'}}
+                  >
+                    Step-by-step workstation, network, and internal software documentation for
+                    Metrio Group teams.
+                  </p>
+                </div>
+
+                {guides.length > 0 && (
+                  <div className="relative">
+                    <Search
+                      className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{color: 'var(--text-muted)'}}
+                    />
+                    <input
+                      type="search"
+                      value={publicSearch}
+                      onChange={(e) => setPublicSearch(e.target.value)}
+                      placeholder="Search published guides..."
+                      aria-label="Search published guides"
+                      className="input-field pl-10 pr-4 py-2.5 text-sm w-full sm:w-72"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {guidesLoading ? (
+                <div className="glass-panel p-12 text-center">
+                  <p className="text-sm" style={{color: 'var(--text-muted)'}}>
+                    Loading guides from Google Sheets...
+                  </p>
+                </div>
+              ) : guidesError ? (
+                <div className="glass-panel p-10 text-center">
+                  <p className="text-sm font-medium mb-3" style={{color: 'var(--arrow-red)'}}>
+                    {guidesError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refreshGuides()}
+                    className="btn-primary px-4 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : guides.length === 0 ? (
+                <div className="glass-panel p-12 text-center">
+                  <p className="label-kicker mb-2">Knowledge Base</p>
+                  <h2 className="text-xl font-bold mb-2" style={{color: 'var(--text-main)'}}>
+                    No guides published yet.
+                  </h2>
+                  <p className="text-sm max-w-md mx-auto" style={{color: 'var(--text-muted)'}}>
+                    IT administrators can sign in via Editor Login in the header to publish
+                    step-by-step guides.
+                  </p>
+                </div>
+              ) : filteredPublicGuides.length === 0 ? (
+                <div className="glass-panel p-10 text-center">
+                  <p className="text-base font-semibold mb-2" style={{color: 'var(--text-main)'}}>
+                    No guides matched "{publicSearch}"
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setPublicSearch('')}
+                    className="btn-primary px-4 py-2 text-xs font-semibold cursor-pointer mt-2"
+                  >
+                    Clear Search
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredPublicGuides.map((guide) => {
+                    const dateLabel = new Date(guide.createdAt).toLocaleDateString(undefined, {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    });
+                    return (
+                      <article
+                        key={guide.id}
+                        className="glass-card p-6 flex flex-col justify-between gap-5"
+                      >
+                        <div>
+                          <div
+                            className="flex items-center gap-2 text-xs mb-2.5 tabular-nums"
+                            style={{color: 'var(--text-muted)'}}
+                          >
+                            <span>{dateLabel}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {guide.steps.length} {guide.steps.length === 1 ? 'step' : 'steps'}
+                            </span>
+                          </div>
+
+                          <h2
+                            className="text-lg font-bold leading-snug mb-2"
+                            style={{color: 'var(--text-main)'}}
+                          >
+                            {guide.title}
+                          </h2>
+
+                          <p
+                            className="text-xs sm:text-sm line-clamp-2"
+                            style={{color: 'var(--text-muted)'}}
+                          >
+                            {guide.steps[0]?.instructions ||
+                              guide.steps[0]?.title ||
+                              'View illustrated instructions'}
+                          </p>
+                        </div>
+
+                        <div
+                          className="pt-4 border-t flex items-center justify-between"
+                          style={{borderColor: 'var(--glass-border)'}}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setReadingGuideId(guide.id)}
+                            className="btn-primary px-4 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                            <span>Read Guide</span>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* SECTION 2: ADMIN DASHBOARD (#admin-dashboard) */}
+        <div
+          id="admin-dashboard"
+          style={{display: isAdmin && activeSection === 'admin' ? 'block' : 'none'}}
+        >
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-7">
+            <div>
+              <p className="label-kicker mb-1.5">Admin Portal</p>
+              <h1
+                className="text-2xl sm:text-3xl font-bold tracking-tight"
+                style={{color: 'var(--text-main)'}}
+              >
+                Manage Published Guides
+              </h1>
+              <p className="text-sm mt-1" style={{color: 'var(--text-muted)'}}>
+                Guides sync directly with the Google Sheets Guides tab and Drive screenshot folder.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => setExportOpen(true)}
+                className="btn-secondary px-4 py-2.5 text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <FileCode2 className="w-4 h-4" />
+                <span>Apps Script Code</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCreateNewGuide}
+                className="btn-primary px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>+ Create New Guide</span>
+              </button>
+            </div>
+          </div>
+
+          {guides.length === 0 ? (
+            <div className="glass-panel p-10 text-center">
+              <p className="label-kicker mb-2">No Guides Yet</p>
+              <h2 className="text-xl font-bold mb-2" style={{color: 'var(--text-main)'}}>
+                No guides published yet.
+              </h2>
+              <p className="text-sm mb-6 max-w-md mx-auto" style={{color: 'var(--text-muted)'}}>
+                Create a multi-step IT guide with annotated screenshots to save it to Google
+                Sheets.
+              </p>
+              <button
+                type="button"
+                onClick={handleCreateNewGuide}
+                className="btn-primary px-4 py-2 text-sm font-semibold cursor-pointer"
+              >
+                + Create New Guide
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {guides.map((guide) => {
+                const createdLabel = new Date(guide.createdAt).toLocaleDateString(undefined, {
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                });
+                const isDeleting = Boolean(deletingIds[guide.id]);
+                return (
+                  <article
+                    key={guide.id}
+                    className="glass-card p-6 flex flex-col justify-between gap-5"
+                  >
+                    <div>
+                      <div
+                        className="flex items-center gap-2 text-xs mb-2.5 tabular-nums"
+                        style={{color: 'var(--text-muted)'}}
+                      >
+                        <span>{createdLabel}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {guide.steps.length} {guide.steps.length === 1 ? 'step' : 'steps'}
+                        </span>
+                      </div>
+
+                      <h2
+                        className="text-lg font-bold leading-snug mb-2"
+                        style={{color: 'var(--text-main)'}}
+                      >
+                        {guide.title}
+                      </h2>
+
+                      <p
+                        className="text-xs sm:text-sm line-clamp-2"
+                        style={{color: 'var(--text-muted)'}}
+                      >
+                        {guide.steps[0]?.instructions ||
+                          guide.steps[0]?.title ||
+                          'Multi-step guide'}
+                      </p>
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between gap-3 pt-4 border-t"
+                      style={{borderColor: 'var(--glass-border)'}}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleEditGuide(guide)}
+                        className="btn-primary px-4 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isDeleting}
+                        onClick={() => void handleDeleteGuide(guide.id)}
+                        className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        aria-label={`Delete ${guide.title}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* SECTION 3: EDITOR WORKSPACE (#editor-workspace) */}
+        <div
+          id="editor-workspace"
+          style={{display: isAdmin && activeSection === 'editor' ? 'block' : 'none'}}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveSection('admin')}
+                className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Dashboard</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelEditing}
+                className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {saveFeedback && (
+                <span
+                  className="text-xs sm:text-sm font-medium inline-flex items-center gap-1.5"
+                  style={{
+                    color:
+                      saveFeedback.type === 'ok' ? 'var(--accent-gold)' : 'var(--arrow-red)',
+                  }}
+                >
+                  {saveFeedback.type === 'ok' && <Check className="w-3.5 h-3.5" />}
+                  <span>{saveFeedback.text}</span>
+                </span>
+              )}
+
+              <button
+                type="button"
+                disabled={savingGuide}
+                onClick={() => void handlePublishSaveGuide()}
+                className="btn-primary px-4 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingGuide ? 'Saving...' : 'Publish / Save Guide'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-[460px_1fr] gap-6 items-start">
+            {/* Left: Step Manager */}
+            <section className="glass-panel p-6 sm:p-7">
+              <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
+                <div>
+                  <p className="label-kicker mb-1">Step Manager</p>
+                  <h1 className="text-xl sm:text-2xl font-bold" style={{color: 'var(--text-main)'}}>
+                    {editingGuideId ? 'Edit Guide' : 'Create New Guide'}
+                  </h1>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleAddStep}
+                  className="btn-primary px-3.5 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>+ Add New Step</span>
+                </button>
+              </div>
+
+              <div className="mb-6">
+                <label
+                  htmlFor="overall-guide-title"
+                  className="block text-sm font-semibold mb-2"
+                  style={{color: 'var(--text-main)'}}
+                >
+                  Guide Name
+                </label>
+                <input
+                  ref={titleInputRef}
+                  id="overall-guide-title"
+                  type="text"
+                  value={guideTitle}
+                  onChange={(e) => setGuideTitle(e.target.value)}
+                  placeholder="e.g., How to Connect to Corporate VPN"
+                  className="input-field w-full px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div className="space-y-5">
+                {steps.map((step, idx) => {
+                  const isDrawingThisStep = activeDrawStepId === step.id;
+                  const currentTool = getStepTool(step.id);
+                  const currentColor = getStepColor(step.id);
+                  const isUploading = Boolean(uploadingSteps[step.id]);
+                  const uploadErr = uploadErrors[step.id];
+                  const totalAnnotations =
+                    step.arrows.length +
+                    (step.markers?.length || 0) +
+                    (step.shapes?.length || 0);
+
+                  return (
+                    <div key={step.id} className="callout-box p-4 sm:p-5 space-y-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="label-kicker tabular-nums">Step {idx + 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveStep(step.id)}
+                          disabled={steps.length <= 1}
+                          className="btn-secondary px-2.5 py-1 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove Step</span>
+                        </button>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={`step-title-${step.id}`}
+                          className="block text-xs font-semibold mb-1.5"
+                          style={{color: 'var(--text-main)'}}
+                        >
+                          Step Title
+                        </label>
+                        <input
+                          id={`step-title-${step.id}`}
+                          type="text"
+                          value={step.title}
+                          onChange={(e) => handleUpdateStep(step.id, {title: e.target.value})}
+                          placeholder={`Step ${idx + 1}: Action title...`}
+                          className="input-field w-full px-3 py-2 text-sm"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={`step-instructions-${step.id}`}
+                          className="block text-xs font-semibold mb-1.5"
+                          style={{color: 'var(--text-main)'}}
+                        >
+                          Step Instructions
+                        </label>
+                        <textarea
+                          id={`step-instructions-${step.id}`}
+                          value={step.instructions}
+                          onChange={(e) =>
+                            handleUpdateStep(step.id, {instructions: e.target.value})
+                          }
+                          rows={3}
+                          placeholder="Describe what the user should do in this step..."
+                          className="input-field w-full px-3 py-2 text-sm leading-relaxed resize-y"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <label
+                            htmlFor={`step-upload-${step.id}`}
+                            className="block text-xs font-semibold"
+                            style={{color: 'var(--text-main)'}}
+                          >
+                            Screenshot
+                          </label>
+                          {step.imageSrc ? (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStepImage(step.id)}
+                              className="text-xs cursor-pointer hover:underline"
+                              style={{color: 'var(--text-muted)'}}
+                            >
+                              Remove Image
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleLoadSampleForStep(step.id)}
+                              className="text-xs cursor-pointer hover:underline"
+                              style={{color: 'var(--accent-gold)'}}
+                            >
+                              Load Sample
+                            </button>
+                          )}
+                        </div>
+
+                        <input
+                          ref={(el) => {
+                            fileInputRefs.current[step.id] = el;
+                          }}
+                          id={`step-upload-${step.id}`}
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleStepImageUpload(step.id, e)}
+                          className="sr-only"
+                        />
+
+                        <div className="flex flex-wrap items-center gap-2 mb-2.5">
+                          <button
+                            type="button"
+                            disabled={isUploading}
+                            onClick={() => fileInputRefs.current[step.id]?.click()}
+                            className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                          >
+                            <ImagePlus className="w-3.5 h-3.5" />
+                            <span>
+                              {isUploading
+                                ? 'Uploading to Drive...'
+                                : step.imageSrc
+                                  ? 'Replace Screenshot'
+                                  : 'Upload Screenshot'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActiveDrawStepId((prev) => (prev === step.id ? null : step.id))
+                            }
+                            className="btn-primary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            style={
+                              isDrawingThisStep ? {borderColor: 'var(--accent-gold)'} : undefined
+                            }
+                          >
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                            <span>
+                              {isDrawingThisStep ? 'Draw Mode: ON' : 'Draw Arrow Mode'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {uploadErr && (
+                          <p className="text-xs mb-2" style={{color: 'var(--arrow-red)'}}>
+                            {uploadErr}
+                          </p>
+                        )}
+
+                        {/* Forescape Tool Radio Selector + Color Picker + Undo/Clear */}
+                        <div
+                          role="radiogroup"
+                          aria-label={`Annotation tool for Step ${idx + 1}`}
+                          className="flex flex-wrap items-center gap-1.5 mb-2.5"
+                        >
+                          {TOOL_OPTIONS.map((opt) => {
+                            const isChecked = currentTool === opt.value;
+                            return (
+                              <label
+                                key={opt.value}
+                                className="relative inline-flex cursor-pointer"
+                              >
+                                <input
+                                  type="radio"
+                                  name={`annotation-tool-${step.id}`}
+                                  value={opt.value}
+                                  checked={isChecked}
+                                  onChange={() => {
+                                    setStepTools((prev) => ({...prev, [step.id]: opt.value}));
+                                    setActiveDrawStepId(step.id);
+                                  }}
+                                  className="sr-only"
+                                />
+                                <span
+                                  className={`px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                                    isChecked ? 'btn-primary' : 'btn-secondary'
+                                  }`}
+                                  style={
+                                    isChecked
+                                      ? {borderColor: 'var(--accent-gold)'}
+                                      : {color: 'var(--text-muted)'}
+                                  }
+                                >
+                                  {opt.value === 'arrow' && <ArrowUpRight className="w-3 h-3" />}
+                                  {opt.value === 'number' && <Hash className="w-3 h-3" />}
+                                  {opt.value === 'circle' && <Circle className="w-3 h-3" />}
+                                  {opt.value === 'square' && <Square className="w-3 h-3" />}
+                                  <span>{opt.label}</span>
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {/* Preset Swatches + Native Color Picker */}
+                          <div className="flex items-center gap-1.5 px-2 py-1 input-field">
+                            {COLOR_SWATCHES.map((sw) => (
+                              <button
+                                key={sw.label}
+                                type="button"
+                                onClick={() => handleSetStepColor(step.id, sw.value)}
+                                title={`Use ${sw.label}`}
+                                aria-label={`Select ${sw.label} color`}
+                                className="w-4 h-4 rounded-full cursor-pointer border"
+                                style={{
+                                  backgroundColor: sw.value,
+                                  borderColor: 'var(--glass-border)',
+                                }}
+                              />
+                            ))}
+                            <input
+                              type="color"
+                              value={currentColor}
+                              onChange={(e) => handleSetStepColor(step.id, e.target.value)}
+                              aria-label="Custom annotation color"
+                              title="Pick custom annotation color"
+                              className="w-5 h-5 cursor-pointer bg-transparent border-0 p-0"
+                            />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleUndoAnnotation(step.id)}
+                            disabled={totalAnnotations === 0}
+                            className="btn-secondary px-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            <Undo2 className="w-3 h-3" />
+                            <span>Undo</span>
+                          </button>
+
+                          {totalAnnotations > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleClearAnnotations(step.id)}
+                              className="btn-secondary px-2.5 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
+                            >
+                              Clear ({totalAnnotations})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Right: Live Preview */}
+            <section className="glass-panel p-6 sm:p-9">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                <p className="label-kicker">GUIDE PREVIEW</p>
+                <span className="text-xs tabular-nums" style={{color: 'var(--text-muted)'}}>
+                  {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+                </span>
+              </div>
+
+              <h2
+                className="font-bold tracking-tight headline-balance mb-7"
+                style={{
+                  color: 'var(--text-main)',
+                  fontSize: 'clamp(1.75rem, 3vw, 2.45rem)',
+                  lineHeight: 1.15,
+                }}
+              >
+                {guideTitle.trim() || 'Untitled Guide'}
+              </h2>
+
+              <div className="space-y-8">
+                {steps.map((step, idx) => {
+                  const isDrawActive = activeDrawStepId === step.id;
+                  const currentTool = getStepTool(step.id);
+                  const currentColor = getStepColor(step.id);
+
+                  return (
+                    <article
+                      key={step.id}
+                      className="pt-7 border-t first:pt-0 first:border-t-0"
+                      style={{borderColor: 'var(--glass-border)'}}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+                        <h3 className="label-kicker text-sm">
+                          {step.title.trim() || `Step ${idx + 1}`}
+                        </h3>
+                        {isDrawActive && step.imageSrc && (
+                          <span className="text-xs font-medium" style={{color: 'var(--accent-gold)'}}>
+                            {currentTool === 'number'
+                              ? 'Click image to place numbered marker'
+                              : `Drag across image to draw ${currentTool}`}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mb-4">
+                        {step.imageSrc ? (
+                          <StepCanvasStage
+                            stepId={step.id}
+                            imageSrc={step.imageSrc}
+                            altText={step.title.trim() || `Step ${idx + 1} screenshot`}
+                            arrows={step.arrows}
+                            markers={step.markers || []}
+                            shapes={step.shapes || []}
+                            drawMode={isDrawActive}
+                            activeTool={currentTool}
+                            annotationColor={currentColor}
+                            onAddArrow={handleAddArrow}
+                            onAddMarker={handleAddMarker}
+                            onAddShape={handleAddShape}
+                            onImageLoadDims={handleImageDims}
+                          />
+                        ) : (
+                          <div className="callout-box p-7 text-center">
+                            <p className="text-xs sm:text-sm mb-3" style={{color: 'var(--text-muted)'}}>
+                              No screenshot uploaded for Step {idx + 1} yet.
+                            </p>
+                            <div className="flex flex-wrap items-center justify-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => fileInputRefs.current[step.id]?.click()}
+                                className="btn-primary px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                              >
+                                Upload Screenshot
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleLoadSampleForStep(step.id)}
+                                className="btn-secondary px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                              >
+                                Load Sample
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <p
+                        className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words"
+                        style={{color: 'var(--text-muted)'}}
+                      >
+                        {step.instructions.trim() ||
+                          'Step instructions will appear here as you type.'}
+                      </p>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+
+      {/* LOGIN MODAL OVERLAY */}
+      {loginModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{
+            background: 'color-mix(in srgb, var(--bg-base) 84%, transparent)',
+            backdropFilter: 'blur(var(--blur-amount))',
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="login-modal-title"
+        >
+          <form onSubmit={(e) => void handleLoginSubmit(e)} className="glass-panel w-full max-w-md p-7 sm:p-8">
+            <div className="flex items-start justify-between gap-4 mb-6">
+              <div>
+                <p className="label-kicker mb-1">Metrio Group</p>
+                <h2
+                  id="login-modal-title"
+                  className="text-2xl font-bold"
+                  style={{color: 'var(--text-main)'}}
+                >
+                  Editor Login
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLoginModalOpen(false)}
+                className="btn-secondary p-2 shrink-0 cursor-pointer"
+                aria-label="Close login modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="modal-login-username"
+                  className="block text-sm font-semibold mb-1.5"
+                  style={{color: 'var(--text-main)'}}
+                >
+                  Username
+                </label>
+                <input
+                  id="modal-login-username"
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="Username"
+                  autoComplete="username"
+                  autoFocus
+                  required
+                  className="input-field w-full px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="modal-login-password"
+                  className="block text-sm font-semibold mb-1.5"
+                  style={{color: 'var(--text-main)'}}
+                >
+                  Password
+                </label>
+                <input
+                  id="modal-login-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  required
+                  className="input-field w-full px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              {loginError && (
+                <p className="text-xs font-medium" style={{color: 'var(--arrow-red)'}}>
+                  {loginError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={loginLoading}
+                className="btn-primary w-full py-2.5 px-4 text-sm font-semibold cursor-pointer mt-2 disabled:opacity-50"
+              >
+                {loginLoading ? 'Checking Credentials...' : 'Sign In'}
+              </button>
+
+              <p className="text-xs text-center pt-1" style={{color: 'var(--text-muted)'}}>
+                {isAppsScriptHosted()
+                  ? 'Credentials validated against Google Sheets Credentials tab.'
+                  : 'Preview credentials: admin / admin123 (Google Sheets in Apps Script)'}
+              </p>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <ExportHtmlModal open={exportOpen} onClose={() => setExportOpen(false)} />
+    </div>
+  );
+}

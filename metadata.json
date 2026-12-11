@@ -1,0 +1,6 @@
+{
+  "name": "IT Support Beginner Guide",
+  "description": "A responsive dark glassmorphic IT Support Beginner Guide covering helpdesk basics, hardware essentials, networking checks, and troubleshooting workflows.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

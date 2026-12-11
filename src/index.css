@@ -1,0 +1,200 @@
+@import "tailwindcss";
+
+:root {
+  /* --- SURFACES & BACKGROUNDS --- */
+  --bg-base: #0d1e16;              /* The deep dark green behind the glass */
+  --glass-bg: rgba(20, 43, 32, 0.65); /* The translucent panel color */
+  --glass-border: rgba(255, 255, 255, 0.08); /* Subtle light edge of the glass */
+
+  /* --- TEXT COLORS --- */
+  --text-main: #f8faf9;            /* Crisp white for headings */
+  --text-muted: #a3b8ac;           /* Muted sage green/grey for labels */
+
+  /* --- ACCENTS & BRAND --- */
+  --brand-green: #1b7a3e;          /* The primary "Sign in" button green */
+  --brand-green-hover: #239c50;    /* Lighter green for hover states */
+  --accent-gold: #e2c78d;          /* The cream/gold text color */
+  --input-bg: rgba(0, 0, 0, 0.2);  /* Darker translucent background for inputs */
+
+  /* --- SHAPES & EFFECTS --- */
+  --radius-lg: 24px;               /* The large rounded corners of the glass panel */
+  --radius-md: 8px;                /* Input fields and buttons */
+  --blur-amount: 16px;             /* The frosted glass blur effect */
+  --arrow-red: #ef4444;            /* Annotation arrow stroke & head */
+}
+
+html {
+  scroll-behavior: smooth;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 75% 0%, var(--glass-bg), transparent 70%),
+    linear-gradient(180deg, var(--bg-base) 0%, var(--bg-base) 100%);
+  /* background-image: url('your-image.jpg'); background-size: cover; background-position: center; background-attachment: fixed; */
+  color: var(--text-main);
+  font-family: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Glassmorphism surfaces strictly using CSS variables */
+.glass-panel {
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--blur-amount));
+  -webkit-backdrop-filter: blur(var(--blur-amount));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+}
+
+.glass-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--blur-amount));
+  -webkit-backdrop-filter: blur(var(--blur-amount));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-lg);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-gold);
+}
+
+/* Uppercase label kickers */
+.label-kicker {
+  color: var(--accent-gold);
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Primary action button */
+.btn-primary {
+  background: var(--brand-green);
+  color: var(--text-main);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--glass-border);
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1), transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-primary:hover {
+  background: var(--brand-green-hover);
+}
+
+.btn-primary:active {
+  transform: scale(0.98);
+}
+
+/* Secondary subtle button */
+.btn-secondary {
+  background: var(--input-bg);
+  color: var(--text-main);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1), background-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-secondary:hover {
+  border-color: var(--accent-gold);
+}
+
+/* Search and form inputs */
+.input-field {
+  background: var(--input-bg);
+  color: var(--text-main);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.input-field::placeholder {
+  color: var(--text-muted);
+}
+
+.input-field:focus {
+  outline: none;
+  border-color: var(--accent-gold);
+}
+
+/* Callout & inline command surfaces */
+.callout-box {
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+}
+
+.code-chip {
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  color: var(--accent-gold);
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Numbered step list for Pro Tips and workflows */
+.step-list {
+  list-style: none;
+  counter-reset: guide-step;
+  margin: 0;
+  padding: 0;
+}
+
+.step-list > li {
+  counter-increment: guide-step;
+  position: relative;
+  padding: 1rem 0 1rem 3.25rem;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.step-list > li:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.step-list > li::before {
+  content: counter(guide-step);
+  position: absolute;
+  left: 0;
+  top: 1rem;
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  border: 1px solid var(--glass-border);
+  color: var(--accent-gold);
+  font-weight: 600;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  place-items: center;
+}
+
+.headline-balance {
+  text-wrap: balance;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .glass-card,
+  .btn-primary,
+  .btn-secondary,
+  .input-field {
+    transition: none;
+  }
+  .glass-card:hover {
+    transform: none;
+  }
+}
