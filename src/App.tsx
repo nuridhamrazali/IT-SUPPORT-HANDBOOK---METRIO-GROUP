@@ -14,11 +14,13 @@ import {
   Plus,
   Save,
   Search,
+  Settings,
   Square,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
+import {AdminSettingsPanel} from './components/AdminSettingsPanel';
 import {ExportHtmlModal} from './components/ExportHtmlModal';
 import {
   CanvasTool,
@@ -32,8 +34,10 @@ import {
   deleteGuide,
   getGuides,
   isAppsScriptHosted,
+  logoutSession,
   saveGuide,
   uploadImageToDrive,
+  UserRole,
 } from './services/appsScriptClient';
 import {GuideStep, SavedGuide} from './utils/appsScriptTemplates';
 
@@ -74,8 +78,13 @@ function createBlankStep(stepNumber: number): GuideStep {
 }
 
 export default function App() {
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [authUser, setAuthUser] = useState<{username: string; role: UserRole; token: string} | null>(
+    null,
+  );
+  const isAdmin = Boolean(authUser);
+  const isSuperAdmin = authUser?.role === 'admin';
   const [activeSection, setActiveSection] = useState<PortalSection>('public');
+  const [adminView, setAdminView] = useState<'guides' | 'settings'>('guides');
 
   // Guides loaded from Google Sheets (or in-memory runtime bridge outside Apps Script)
   const [guides, setGuides] = useState<SavedGuide[]>([]);
@@ -134,6 +143,55 @@ export default function App() {
     void refreshGuides();
   }, [refreshGuides]);
 
+  // Render company logo inside a crisp circular white + gold-ringed favicon for browser tabs
+  useEffect(() => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const size = 64;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        const rootStyles = getComputedStyle(document.documentElement);
+        const bgWhite = rootStyles.getPropertyValue('--text-main').trim() || '#f8faf9';
+        const gold = rootStyles.getPropertyValue('--accent-gold').trim() || '#e2c78d';
+
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
+        ctx.fillStyle = bgWhite;
+        ctx.fill();
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = gold;
+        ctx.stroke();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, size / 2 - 6, 0, Math.PI * 2);
+        ctx.clip();
+        const pad = 8;
+        ctx.drawImage(img, pad, pad, size - pad * 2, size - pad * 2);
+        ctx.restore();
+
+        const dataUrl = canvas.toDataURL('image/png');
+        let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+        if (!link) {
+          link = document.createElement('link');
+          link.rel = 'icon';
+          document.head.appendChild(link);
+        }
+        link.type = 'image/png';
+        link.href = dataUrl;
+      } catch {
+        // Keep static <link rel="icon"> fallback from index.html
+      }
+    };
+    img.src = COMPANY_LOGO;
+  }, []);
+
   const readingGuide = useMemo(
     () => guides.find((g) => g.id === readingGuideId) ?? null,
     [guides, readingGuideId],
@@ -162,13 +220,18 @@ export default function App() {
     setLoginError('');
     setLoginLoading(true);
     try {
-      const valid = await checkLogin(username.trim(), password);
-      if (valid) {
-        setIsAdmin(true);
+      const res = await checkLogin(username.trim(), password);
+      if (res.valid && res.token) {
+        setAuthUser({
+          username: res.username || username.trim(),
+          role: res.role === 'editor' ? 'editor' : 'admin',
+          token: res.token,
+        });
         setLoginModalOpen(false);
         setUsername('');
         setPassword('');
         setReadingGuideId(null);
+        setAdminView('guides');
         setActiveSection('admin');
       } else {
         setLoginError(
@@ -187,7 +250,11 @@ export default function App() {
   }
 
   function handleLogout() {
-    setIsAdmin(false);
+    if (authUser?.token) {
+      void logoutSession(authUser.token);
+    }
+    setAuthUser(null);
+    setAdminView('guides');
     setActiveDrawStepId(null);
     setReadingGuideId(null);
     setActiveSection('public');
@@ -229,9 +296,10 @@ export default function App() {
   }
 
   async function handleDeleteGuide(guideId: string) {
+    if (!authUser?.token) return;
     setDeletingIds((prev) => ({...prev, [guideId]: true}));
     try {
-      await deleteGuide(guideId);
+      await deleteGuide(guideId, authUser.token);
       if (readingGuideId === guideId) {
         setReadingGuideId(null);
       }
@@ -244,6 +312,7 @@ export default function App() {
   }
 
   async function handlePublishSaveGuide() {
+    if (!authUser?.token) return;
     const trimmedTitle = guideTitle.trim();
     if (!trimmedTitle) {
       setSaveFeedback({type: 'err', text: 'Please enter a Guide Name before publishing.'});
@@ -261,7 +330,7 @@ export default function App() {
     setSavingGuide(true);
     setSaveFeedback(null);
     try {
-      const res = await saveGuide(editingGuideId, trimmedTitle, packagedSteps);
+      const res = await saveGuide(editingGuideId, trimmedTitle, packagedSteps, authUser.token);
       if (res?.id) {
         setEditingGuideId(res.id);
       }
@@ -270,7 +339,7 @@ export default function App() {
         type: 'ok',
         text: isAppsScriptHosted()
           ? 'Saved to Google Sheets'
-          : 'Published to portal (Google Sheets sync ready in Apps Script)',
+          : 'Published to portal (connect Apps Script URL in Settings to sync Google Sheets)',
       });
       setTimeout(() => {
         setSaveFeedback((curr) => (curr?.type === 'ok' ? null : curr));
@@ -323,7 +392,7 @@ export default function App() {
       }
 
       try {
-        const driveOrPreviewUrl = await uploadImageToDrive(result, file.name);
+        const driveOrPreviewUrl = await uploadImageToDrive(result, file.name, authUser?.token || '');
         handleUpdateStep(stepId, {
           imageSrc: driveOrPreviewUrl,
           imageName: file.name,
@@ -562,7 +631,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveSection('admin')}
+                onClick={() => {
+                  setAdminView('guides');
+                  setActiveSection('admin');
+                }}
                 className="whitespace-nowrap shrink-0 cursor-pointer hover:underline underline-offset-4"
                 style={{
                   color: activeSection === 'admin' ? 'var(--text-main)' : 'var(--text-muted)',
@@ -856,130 +928,159 @@ export default function App() {
           id="admin-dashboard"
           style={{display: isAdmin && activeSection === 'admin' ? 'block' : 'none'}}
         >
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-7">
-            <div>
-              <p className="label-kicker mb-1.5">Admin Portal</p>
-              <h1
-                className="text-2xl sm:text-3xl font-bold tracking-tight"
-                style={{color: 'var(--text-main)'}}
-              >
-                Manage Published Guides
-              </h1>
-              <p className="text-sm mt-1" style={{color: 'var(--text-muted)'}}>
-                Guides sync directly with the Google Sheets Guides tab and Drive screenshot folder.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => setExportOpen(true)}
-                className="btn-secondary px-4 py-2.5 text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <FileCode2 className="w-4 h-4" />
-                <span>Apps Script Code</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleCreateNewGuide}
-                className="btn-primary px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>+ Create New Guide</span>
-              </button>
-            </div>
-          </div>
-
-          {guides.length === 0 ? (
-            <div className="glass-panel p-10 text-center">
-              <p className="label-kicker mb-2">No Guides Yet</p>
-              <h2 className="text-xl font-bold mb-2" style={{color: 'var(--text-main)'}}>
-                No guides published yet.
-              </h2>
-              <p className="text-sm mb-6 max-w-md mx-auto" style={{color: 'var(--text-muted)'}}>
-                Create a multi-step IT guide with annotated screenshots to save it to Google
-                Sheets.
-              </p>
-              <button
-                type="button"
-                onClick={handleCreateNewGuide}
-                className="btn-primary px-4 py-2 text-sm font-semibold cursor-pointer"
-              >
-                + Create New Guide
-              </button>
-            </div>
+          {adminView === 'settings' && authUser ? (
+            <AdminSettingsPanel
+              username={authUser.username}
+              role={authUser.role}
+              token={authUser.token}
+              onBackToGuides={() => setAdminView('guides')}
+              onGuidesSynced={refreshGuides}
+            />
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {guides.map((guide) => {
-                const createdLabel = new Date(guide.createdAt).toLocaleDateString(undefined, {
-                  year: 'numeric',
-                  month: 'short',
-                  day: 'numeric',
-                });
-                const isDeleting = Boolean(deletingIds[guide.id]);
-                return (
-                  <article
-                    key={guide.id}
-                    className="glass-card p-6 flex flex-col justify-between gap-5"
+            <>
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-5 mb-7">
+                <div>
+                  <p className="label-kicker mb-1.5">
+                    {isSuperAdmin ? 'Admin Portal' : 'Editor Portal'}
+                  </p>
+                  <h1
+                    className="text-2xl sm:text-3xl font-bold tracking-tight"
+                    style={{color: 'var(--text-main)'}}
                   >
-                    <div>
-                      <div
-                        className="flex items-center gap-2 text-xs mb-2.5 tabular-nums"
-                        style={{color: 'var(--text-muted)'}}
-                      >
-                        <span>{createdLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {guide.steps.length} {guide.steps.length === 1 ? 'step' : 'steps'}
-                        </span>
-                      </div>
+                    Manage Published Guides
+                  </h1>
+                  <p className="text-sm mt-1" style={{color: 'var(--text-muted)'}}>
+                    Signed in as <strong style={{color: 'var(--text-main)'}}>{authUser?.username}</strong>
+                    <span aria-hidden="true"> · </span>
+                    <span>{isSuperAdmin ? 'Admin Permission' : 'Editor Permission'}</span>
+                    <span aria-hidden="true"> · </span>
+                    <span>Syncs directly with Google Sheets &amp; Drive</span>
+                  </p>
+                </div>
 
-                      <h2
-                        className="text-lg font-bold leading-snug mb-2"
-                        style={{color: 'var(--text-main)'}}
-                      >
-                        {guide.title}
-                      </h2>
+                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAdminView('settings')}
+                    className="btn-secondary px-4 py-2.5 text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4" />
+                    <span>Settings</span>
+                  </button>
 
-                      <p
-                        className="text-xs sm:text-sm line-clamp-2"
-                        style={{color: 'var(--text-muted)'}}
-                      >
-                        {guide.steps[0]?.instructions ||
-                          guide.steps[0]?.title ||
-                          'Multi-step guide'}
-                      </p>
-                    </div>
-
-                    <div
-                      className="flex items-center justify-between gap-3 pt-4 border-t"
-                      style={{borderColor: 'var(--glass-border)'}}
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setExportOpen(true)}
+                      className="btn-secondary px-4 py-2.5 text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleEditGuide(guide)}
-                        className="btn-primary px-4 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>Edit</span>
-                      </button>
+                      <FileCode2 className="w-4 h-4" />
+                      <span>Apps Script Code</span>
+                    </button>
+                  )}
 
-                      <button
-                        type="button"
-                        disabled={isDeleting}
-                        onClick={() => void handleDeleteGuide(guide.id)}
-                        className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
-                        aria-label={`Delete ${guide.title}`}
+                  <button
+                    type="button"
+                    onClick={handleCreateNewGuide}
+                    className="btn-primary px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>+ Create New Guide</span>
+                  </button>
+                </div>
+              </div>
+
+              {guides.length === 0 ? (
+                <div className="glass-panel p-10 text-center">
+                  <p className="label-kicker mb-2">No Guides Yet</p>
+                  <h2 className="text-xl font-bold mb-2" style={{color: 'var(--text-main)'}}>
+                    No guides published yet.
+                  </h2>
+                  <p className="text-sm mb-6 max-w-md mx-auto" style={{color: 'var(--text-muted)'}}>
+                    Create a multi-step IT guide with annotated screenshots to save it to Google
+                    Sheets.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleCreateNewGuide}
+                    className="btn-primary px-4 py-2 text-sm font-semibold cursor-pointer"
+                  >
+                    + Create New Guide
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {guides.map((guide) => {
+                    const createdLabel = new Date(guide.createdAt).toLocaleDateString(undefined, {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    });
+                    const isDeleting = Boolean(deletingIds[guide.id]);
+                    return (
+                      <article
+                        key={guide.id}
+                        className="glass-card p-6 flex flex-col justify-between gap-5"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                        <div>
+                          <div
+                            className="flex items-center gap-2 text-xs mb-2.5 tabular-nums"
+                            style={{color: 'var(--text-muted)'}}
+                          >
+                            <span>{createdLabel}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {guide.steps.length} {guide.steps.length === 1 ? 'step' : 'steps'}
+                            </span>
+                          </div>
+
+                          <h2
+                            className="text-lg font-bold leading-snug mb-2"
+                            style={{color: 'var(--text-main)'}}
+                          >
+                            {guide.title}
+                          </h2>
+
+                          <p
+                            className="text-xs sm:text-sm line-clamp-2"
+                            style={{color: 'var(--text-muted)'}}
+                          >
+                            {guide.steps[0]?.instructions ||
+                              guide.steps[0]?.title ||
+                              'Multi-step guide'}
+                          </p>
+                        </div>
+
+                        <div
+                          className="flex items-center justify-between gap-3 pt-4 border-t"
+                          style={{borderColor: 'var(--glass-border)'}}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleEditGuide(guide)}
+                            className="btn-primary px-4 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => void handleDeleteGuide(guide.id)}
+                            className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                            aria-label={`Delete ${guide.title}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
 

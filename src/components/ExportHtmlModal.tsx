@@ -65,10 +65,11 @@ export function ExportHtmlModal({open, onClose}: ExportHtmlModalProps) {
               Google Apps Script Source Files
             </h2>
             <p className="text-sm mt-1" style={{color: 'var(--text-muted)'}}>
-              Copy or download both files into Extensions &gt; Apps Script in your Google Sheet
-              (with tabs <strong style={{color: 'var(--text-main)'}}>Credentials</strong> and{' '}
-              <strong style={{color: 'var(--text-main)'}}>Guides</strong>), then deploy as a Web
-              App.
+              Copy or download <strong style={{color: 'var(--text-main)'}}>Code.gs</strong> (and
+              optionally <strong style={{color: 'var(--text-main)'}}>Index.html</strong>) into
+              Google Apps Script, deploy as a Web App, and connect the{' '}
+              <strong style={{color: 'var(--text-main)'}}>/exec</strong> URL in Settings to
+              auto-create and sync your Google Sheet database.
             </p>
           </div>
           <button

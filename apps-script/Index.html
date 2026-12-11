@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Metrio Group IT — Knowledge Base &amp; Guide Editor</title>
+  <title>Metrio Group — Knowledge Base &amp; Guide Editor</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f8faf9' stroke='%23e2c78d' stroke-width='4'/%3E%3Cpath d='M20 18H26L36 40H30L20 18Z' fill='%230d1e16'/%3E%3Cpath d='M33 18H39L49 40H43L33 18Z' fill='%230d1e16'/%3E%3Cpath d='M10 40H18L22 33H14L10 40Z' fill='%23e2c78d'/%3E%3Cpath d='M17 25H25L21 32L17 25Z' fill='%23e2c78d'/%3E%3Cpath d='M30 25H38L34 32L30 25Z' fill='%23e2c78d'/%3E%3C/svg%3E" />
   <!--
     LINKING TO CODE.GS:
     Because this file is saved as "Index.html" inside Google Apps Script and served by
@@ -269,14 +270,90 @@
 
     <!-- 2. Admin Dashboard -->
     <div id="admin-dashboard" style="display: none;">
-      <div class="section-top">
-        <div>
-          <span class="label-kicker">Admin Portal</span>
-          <h1 style="font-size: 2rem; color: var(--text-main);">Manage IT Guides</h1>
+      <div id="admin-guides-view">
+        <div class="section-top">
+          <div>
+            <span class="label-kicker" id="admin-portal-kicker">Admin Portal</span>
+            <h1 style="font-size: 2rem; color: var(--text-main);">Manage Published Guides</h1>
+            <p id="admin-session-meta" style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;"></p>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+            <button type="button" class="btn-subtle" id="open-settings-btn">Settings</button>
+            <button type="button" class="btn-primary" id="new-guide-btn">+ Create New Guide</button>
+          </div>
         </div>
-        <button type="button" class="btn-primary" id="new-guide-btn">+ Create New Guide</button>
+        <div class="guides-grid" id="admin-guides-grid"></div>
       </div>
-      <div class="guides-grid" id="admin-guides-grid"></div>
+
+      <div id="admin-settings-view" style="display: none;">
+        <div class="section-top">
+          <div>
+            <span class="label-kicker">Account &amp; Database</span>
+            <h1 style="font-size: 2rem; color: var(--text-main);">Dashboard Settings</h1>
+            <p id="settings-session-meta" style="font-size: 0.85rem; color: var(--text-muted); margin-top: 4px;"></p>
+          </div>
+          <button type="button" class="btn-subtle" id="back-to-guides-btn">&larr; Back to Guides</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 22px; margin-bottom: 24px;">
+          <section class="glass-panel">
+            <span class="label-kicker">Account Security</span>
+            <h2 style="font-size: 1.2rem; margin-bottom: 14px;">Change Password</h2>
+            <form id="change-pw-form">
+              <div style="margin-bottom: 12px;">
+                <label class="field-label" for="curr-pw-input">Current Password</label>
+                <input id="curr-pw-input" type="password" class="input-control" required />
+              </div>
+              <div style="margin-bottom: 12px;">
+                <label class="field-label" for="new-pw-input">New Password (min 6 characters)</label>
+                <input id="new-pw-input" type="password" class="input-control" required minlength="6" />
+              </div>
+              <div style="margin-bottom: 14px;">
+                <label class="field-label" for="confirm-pw-input">Confirm New Password</label>
+                <input id="confirm-pw-input" type="password" class="input-control" required minlength="6" />
+              </div>
+              <p id="pw-feedback" style="font-size: 0.82rem; margin-bottom: 10px; display: none;"></p>
+              <button type="submit" class="btn-primary" id="save-pw-btn">Update Password</button>
+            </form>
+          </section>
+
+          <section class="glass-panel" id="admin-sync-card" style="display: none;">
+            <span class="label-kicker">Database Automation</span>
+            <h2 style="font-size: 1.2rem; margin-bottom: 10px;">Auto-Create &amp; Sync Google Sheet</h2>
+            <p style="font-size: 0.86rem; color: var(--text-muted); margin-bottom: 16px;">
+              Automatically provisions the Metrio Group Knowledge Base DB sheet (Credentials &amp; Guides tabs) and Drive screenshots folder, then syncs all guides.
+            </p>
+            <button type="button" class="btn-primary" id="sync-db-btn">Auto-Create &amp; Sync Google Sheet</button>
+            <p id="sync-db-feedback" style="font-size: 0.82rem; margin-top: 12px; display: none;"></p>
+            <div id="sync-db-links" style="margin-top: 12px; font-size: 0.84rem; display: none;"></div>
+          </section>
+        </div>
+
+        <section class="glass-panel" id="admin-users-card" style="display: none;">
+          <span class="label-kicker">Admin Permission Only</span>
+          <h2 style="font-size: 1.25rem; margin-bottom: 14px;">Create &amp; Manage Editor Accounts</h2>
+          <form id="create-editor-form" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding-bottom: 18px; border-bottom: 1px solid var(--glass-border); margin-bottom: 14px;">
+            <div style="flex: 1 1 180px;">
+              <label class="field-label" for="new-editor-user">New Username</label>
+              <input id="new-editor-user" type="text" class="input-control" placeholder="e.g., sarah.it" required minlength="3" />
+            </div>
+            <div style="flex: 1 1 180px;">
+              <label class="field-label" for="new-editor-pass">Initial Password</label>
+              <input id="new-editor-pass" type="password" class="input-control" placeholder="Min 6 characters" required minlength="6" />
+            </div>
+            <div style="flex: 0 1 140px;">
+              <label class="field-label" for="new-editor-role">Role</label>
+              <select id="new-editor-role" class="input-control">
+                <option value="editor">Editor</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-primary" id="create-editor-btn">Create Account</button>
+          </form>
+          <p id="editor-mgmt-feedback" style="font-size: 0.82rem; margin-bottom: 10px; display: none;"></p>
+          <div id="users-list-container" style="overflow-x: auto;"></div>
+        </section>
+      </div>
     </div>
 
     <!-- 3. Editor Workspace -->
@@ -363,6 +440,32 @@
       var readerMeta = document.getElementById('reader-meta');
       var readerSteps = document.getElementById('reader-steps');
 
+      var adminGuidesView = document.getElementById('admin-guides-view');
+      var adminSettingsView = document.getElementById('admin-settings-view');
+      var adminPortalKicker = document.getElementById('admin-portal-kicker');
+      var adminSessionMeta = document.getElementById('admin-session-meta');
+      var settingsSessionMeta = document.getElementById('settings-session-meta');
+      var openSettingsBtn = document.getElementById('open-settings-btn');
+      var backToGuidesBtn = document.getElementById('back-to-guides-btn');
+      var changePwForm = document.getElementById('change-pw-form');
+      var currPwInput = document.getElementById('curr-pw-input');
+      var newPwInput = document.getElementById('new-pw-input');
+      var confirmPwInput = document.getElementById('confirm-pw-input');
+      var pwFeedback = document.getElementById('pw-feedback');
+      var savePwBtn = document.getElementById('save-pw-btn');
+      var adminSyncCard = document.getElementById('admin-sync-card');
+      var syncDbBtn = document.getElementById('sync-db-btn');
+      var syncDbFeedback = document.getElementById('sync-db-feedback');
+      var syncDbLinks = document.getElementById('sync-db-links');
+      var adminUsersCard = document.getElementById('admin-users-card');
+      var createEditorForm = document.getElementById('create-editor-form');
+      var newEditorUser = document.getElementById('new-editor-user');
+      var newEditorPass = document.getElementById('new-editor-pass');
+      var newEditorRole = document.getElementById('new-editor-role');
+      var createEditorBtn = document.getElementById('create-editor-btn');
+      var editorMgmtFeedback = document.getElementById('editor-mgmt-feedback');
+      var usersListContainer = document.getElementById('users-list-container');
+
       var adminGuidesGrid = document.getElementById('admin-guides-grid');
       var newGuideBtn = document.getElementById('new-guide-btn');
       var backDashboardBtn = document.getElementById('back-dashboard-btn');
@@ -384,6 +487,10 @@
       ];
 
       var isLoggedIn = false;
+      var authToken = '';
+      var currentUsername = '';
+      var currentRole = 'editor';
+      var adminSubView = 'guides';
       var guidesCache = [];
       var activeGuideId = null;
       var stepSeq = 1;
@@ -435,7 +542,12 @@
         openLoginBtn.style.display = isLoggedIn ? 'none' : 'inline-block';
         logoutBtn.style.display = isLoggedIn ? 'inline-block' : 'none';
         if (name === 'public') renderPublicPortal();
-        if (name === 'admin') renderAdminDashboard();
+        if (name === 'admin') {
+          adminGuidesView.style.display = adminSubView === 'guides' ? 'block' : 'none';
+          adminSettingsView.style.display = adminSubView === 'settings' ? 'block' : 'none';
+          renderAdminDashboard();
+          if (adminSubView === 'settings') renderAdminSettings();
+        }
       }
 
       function getDefaultRed() {
@@ -658,6 +770,10 @@
       }
 
       function renderAdminDashboard() {
+        var permText = currentRole === 'admin' ? 'Admin Permission' : 'Editor Permission';
+        adminPortalKicker.textContent = currentRole === 'admin' ? 'Admin Portal' : 'Editor Portal';
+        adminSessionMeta.textContent = 'Signed in as ' + currentUsername + ' · ' + permText;
+
         adminGuidesGrid.innerHTML = '';
         if (guidesCache.length === 0) {
           var empty = document.createElement('div');
@@ -699,12 +815,84 @@
             google.script.run
               .withSuccessHandler(function () { fetchAllGuides(); })
               .withFailureHandler(function () { delBtn.disabled = false; delBtn.textContent = 'Delete'; })
-              .deleteGuide(guide.id);
+              .deleteGuide(guide.id, authToken);
           });
           row.appendChild(editBtn); row.appendChild(delBtn);
           card.appendChild(row);
           adminGuidesGrid.appendChild(card);
         });
+      }
+
+      function renderAdminSettings() {
+        var isSuper = currentRole === 'admin';
+        settingsSessionMeta.textContent = 'Signed in as ' + currentUsername + ' · ' + (isSuper ? 'Admin Permission' : 'Editor Permission');
+        adminSyncCard.style.display = isSuper ? 'block' : 'none';
+        adminUsersCard.style.display = isSuper ? 'block' : 'none';
+        if (isSuper) {
+          loadUsersTable();
+        }
+      }
+
+      function loadUsersTable() {
+        usersListContainer.innerHTML = '<p style="font-size:0.84rem;color:var(--text-muted);">Loading accounts...</p>';
+        google.script.run
+          .withSuccessHandler(function (list) {
+            usersListContainer.innerHTML = '';
+            var tbl = document.createElement('table');
+            tbl.style.width = '100%';
+            tbl.style.borderCollapse = 'collapse';
+            tbl.style.fontSize = '0.88rem';
+            tbl.innerHTML = '<thead><tr style="border-bottom:1px solid var(--glass-border);color:var(--text-muted);text-align:left;"><th style="padding:8px 10px 8px 0;">Username</th><th style="padding:8px 10px;">Permission</th><th style="padding:8px 10px;">Created By</th><th style="padding:8px 0;text-align:right;">Action</th></tr></thead>';
+            var tbody = document.createElement('tbody');
+            (list || []).forEach(function (u) {
+              var tr = document.createElement('tr');
+              tr.style.borderBottom = '1px solid var(--glass-border)';
+              var tdUser = document.createElement('td');
+              tdUser.style.padding = '10px 10px 10px 0';
+              tdUser.style.fontWeight = '600';
+              tdUser.textContent = u.username;
+              var tdRole = document.createElement('td');
+              tdRole.style.padding = '10px';
+              tdRole.style.textTransform = 'uppercase';
+              tdRole.style.fontSize = '0.78rem';
+              tdRole.style.color = u.role === 'admin' ? 'var(--accent-gold)' : 'var(--text-muted)';
+              tdRole.textContent = u.role;
+              var tdBy = document.createElement('td');
+              tdBy.style.padding = '10px';
+              tdBy.style.color = 'var(--text-muted)';
+              tdBy.textContent = u.createdBy || 'system';
+              var tdAct = document.createElement('td');
+              tdAct.style.padding = '10px 0';
+              tdAct.style.textAlign = 'right';
+              if (u.username.toLowerCase() !== currentUsername.toLowerCase()) {
+                var delU = document.createElement('button');
+                delU.type = 'button';
+                delU.className = 'btn-subtle';
+                delU.textContent = 'Remove';
+                delU.addEventListener('click', function () {
+                  delU.disabled = true;
+                  google.script.run
+                    .withSuccessHandler(function () { loadUsersTable(); })
+                    .withFailureHandler(function (err) {
+                      delU.disabled = false;
+                      editorMgmtFeedback.textContent = err && err.message ? err.message : 'Unable to remove user.';
+                      editorMgmtFeedback.style.color = 'var(--arrow-red)';
+                      editorMgmtFeedback.style.display = 'block';
+                    })
+                    .deleteUser(u.username, authToken);
+                });
+                tdAct.appendChild(delU);
+              }
+              tr.appendChild(tdUser); tr.appendChild(tdRole); tr.appendChild(tdBy); tr.appendChild(tdAct);
+              tbody.appendChild(tr);
+            });
+            tbl.appendChild(tbody);
+            usersListContainer.appendChild(tbl);
+          })
+          .withFailureHandler(function (err) {
+            usersListContainer.innerHTML = '<p style="font-size:0.84rem;color:var(--arrow-red);">' + (err && err.message ? err.message : 'Error loading accounts.') + '</p>';
+          })
+          .listUsers(authToken);
       }
 
       function undoLastStepAnnotation(step) {
@@ -804,7 +992,7 @@
                 .withFailureHandler(function (err) {
                   uploadStatus.textContent = 'Drive upload failed: ' + (err && err.message ? err.message : 'Error');
                 })
-                .uploadImageToDrive(ev.target.result, f.name);
+                .uploadImageToDrive(ev.target.result, f.name, authToken);
             };
             r.readAsDataURL(f);
           });
@@ -980,11 +1168,16 @@
         loginError.style.display = 'none';
 
         google.script.run
-          .withSuccessHandler(function (valid) {
+          .withSuccessHandler(function (res) {
             loginSubmitBtn.disabled = false;
             loginSubmitBtn.textContent = 'Sign In';
+            var valid = typeof res === 'boolean' ? res : Boolean(res && res.valid);
             if (valid) {
               isLoggedIn = true;
+              authToken = (res && res.token) ? res.token : '';
+              currentUsername = (res && res.username) ? res.username : loginUsername.value.trim();
+              currentRole = (res && res.role === 'editor') ? 'editor' : 'admin';
+              adminSubView = 'guides';
               loginModal.classList.remove('open');
               loginUsername.value = ''; loginPassword.value = '';
               showSection('admin');
@@ -1003,8 +1196,122 @@
       });
 
       logoutBtn.addEventListener('click', function () {
+        if (authToken) {
+          google.script.run.logoutSession(authToken);
+        }
         isLoggedIn = false;
+        authToken = '';
+        currentUsername = '';
+        currentRole = 'editor';
+        adminSubView = 'guides';
         showSection('public');
+      });
+
+      openSettingsBtn.addEventListener('click', function () {
+        adminSubView = 'settings';
+        showSection('admin');
+      });
+
+      backToGuidesBtn.addEventListener('click', function () {
+        adminSubView = 'guides';
+        showSection('admin');
+      });
+
+      changePwForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        pwFeedback.style.display = 'none';
+        if (newPwInput.value !== confirmPwInput.value) {
+          pwFeedback.textContent = 'New passwords do not match.';
+          pwFeedback.style.color = 'var(--arrow-red)';
+          pwFeedback.style.display = 'block';
+          return;
+        }
+        savePwBtn.disabled = true;
+        google.script.run
+          .withSuccessHandler(function () {
+            savePwBtn.disabled = false;
+            currPwInput.value = ''; newPwInput.value = ''; confirmPwInput.value = '';
+            pwFeedback.textContent = 'Password updated successfully.';
+            pwFeedback.style.color = 'var(--accent-gold)';
+            pwFeedback.style.display = 'block';
+          })
+          .withFailureHandler(function (err) {
+            savePwBtn.disabled = false;
+            pwFeedback.textContent = err && err.message ? err.message : 'Failed to update password.';
+            pwFeedback.style.color = 'var(--arrow-red)';
+            pwFeedback.style.display = 'block';
+          })
+          .changePassword(currPwInput.value, newPwInput.value, authToken);
+      });
+
+      syncDbBtn.addEventListener('click', function () {
+        syncDbBtn.disabled = true;
+        syncDbBtn.textContent = 'Syncing Database...';
+        syncDbFeedback.style.display = 'none';
+        syncDbLinks.style.display = 'none';
+        google.script.run
+          .withSuccessHandler(function (status) {
+            syncDbBtn.disabled = false;
+            syncDbBtn.textContent = 'Auto-Create & Sync Google Sheet';
+            syncDbFeedback.textContent = status.createdNewSheet
+              ? 'Created new Google Sheet database & synced guides.'
+              : 'Google Sheet database verified & synced.';
+            syncDbFeedback.style.color = 'var(--accent-gold)';
+            syncDbFeedback.style.display = 'block';
+            syncDbLinks.textContent = '';
+            if (status.spreadsheetUrl && String(status.spreadsheetUrl).indexOf('https://') === 0) {
+              var sheetLink = document.createElement('a');
+              sheetLink.href = status.spreadsheetUrl;
+              sheetLink.target = '_blank';
+              sheetLink.rel = 'noreferrer';
+              sheetLink.style.color = 'var(--accent-gold)';
+              sheetLink.style.marginRight = '16px';
+              sheetLink.textContent = 'Open Google Sheet';
+              syncDbLinks.appendChild(sheetLink);
+            }
+            if (status.folderUrl && String(status.folderUrl).indexOf('https://') === 0) {
+              var folderLink = document.createElement('a');
+              folderLink.href = status.folderUrl;
+              folderLink.target = '_blank';
+              folderLink.rel = 'noreferrer';
+              folderLink.style.color = 'var(--accent-gold)';
+              folderLink.textContent = 'Open Drive Folder';
+              syncDbLinks.appendChild(folderLink);
+            }
+            syncDbLinks.style.display = 'block';
+            fetchAllGuides();
+            loadUsersTable();
+          })
+          .withFailureHandler(function (err) {
+            syncDbBtn.disabled = false;
+            syncDbBtn.textContent = 'Auto-Create & Sync Google Sheet';
+            syncDbFeedback.textContent = err && err.message ? err.message : 'Sync failed.';
+            syncDbFeedback.style.color = 'var(--arrow-red)';
+            syncDbFeedback.style.display = 'block';
+          })
+          .syncDatabase(authToken);
+      });
+
+      createEditorForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        editorMgmtFeedback.style.display = 'none';
+        createEditorBtn.disabled = true;
+        google.script.run
+          .withSuccessHandler(function (res) {
+            createEditorBtn.disabled = false;
+            newEditorUser.value = ''; newEditorPass.value = ''; newEditorRole.value = 'editor';
+            editorMgmtFeedback.textContent = 'Created ' + res.user.role + ' account "' + res.user.username + '".';
+            editorMgmtFeedback.style.color = 'var(--accent-gold)';
+            editorMgmtFeedback.style.display = 'block';
+            loadUsersTable();
+          })
+          .withFailureHandler(function (err) {
+            createEditorBtn.disabled = false;
+            editorMgmtFeedback.textContent = err && err.message ? err.message : 'Failed to create account.';
+            editorMgmtFeedback.style.color = 'var(--arrow-red)';
+            editorMgmtFeedback.style.display = 'block';
+          })
+          .createEditor(newEditorUser.value.trim(), newEditorPass.value, newEditorRole.value, authToken);
       });
 
       publicSearch.addEventListener('input', renderPublicPortal);
@@ -1082,7 +1389,7 @@
             saveGuideBtn.disabled = false;
             saveStatus.textContent = 'Save failed: ' + (err && err.message ? err.message : 'Apps Script error');
           })
-          .saveGuide(activeGuideId, title, JSON.stringify(cleanSteps));
+          .saveGuide(activeGuideId, title, JSON.stringify(cleanSteps), authToken);
       });
 
       showSection('public');

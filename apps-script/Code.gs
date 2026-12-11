@@ -1,103 +1,392 @@
 /**
  * ============================================================================
- * Metrio Group IT — Knowledge Base & Guide Creator (Google Apps Script Backend)
+ * Metrio Group — Knowledge Base & Guide Creator (Google Apps Script Backend)
  * ============================================================================
  *
- * HOW TO DEPLOY THIS GOOGLE APPS SCRIPT WEB APP:
+ * ZERO-SETUP AUTO-DATABASE + VERCEL & APPS SCRIPT SYNC:
  *
- * 1. CREATE THE GOOGLE SHEET:
- *    - Create a new Google Sheet in Google Drive.
- *    - Rename the first tab to: Credentials
- *      Row 1 headers: Username | Password
- *      Row 2 example: admin    | admin123
- *    - Create a second tab named: Guides
- *      Row 1 headers: ID | Title | JSON_Data | Date
+ * 1. AUTO-CREATED GOOGLE SHEET DATABASE & DRIVE FOLDER:
+ *    - You do NOT need to manually create tabs or folders.
+ *    - On first run (or when clicking "Auto-Create & Sync Google Sheet" in
+ *      Admin Settings), this script automatically creates and links:
+ *        * Google Sheet: "Metrio Group Knowledge Base DB"
+ *          - Tab "Credentials": Username | Password | Role | CreatedAt | CreatedBy
+ *            (auto-seeded with admin / admin123 on first run — change in Settings!)
+ *          - Tab "Guides": ID | Title | JSON_Data | Date | UpdatedBy
+ *        * Google Drive Folder: "Metrio Group Guide Screenshots"
+ *    - If you want to bind to an existing Sheet or Drive folder instead,
+ *      optionally paste their IDs in SPREADSHEET_ID / DRIVE_FOLDER_ID below.
  *
- * 2. CREATE A GOOGLE DRIVE FOLDER FOR SCREENSHOTS:
- *    - Create a folder in Google Drive (e.g. "Metrio IT Guide Screenshots").
- *    - Copy the folder ID from its URL:
- *      https://drive.google.com/drive/folders/<THIS_IS_THE_FOLDER_ID>
- *    - Paste it into DRIVE_FOLDER_ID below.
- *
- * 3. PASTE FILES INTO APPS SCRIPT:
- *    - From your Google Sheet, click Extensions > Apps Script.
- *    - Replace the contents of Code.gs with this entire file.
- *    - Click "+" next to Files > HTML, name it "Index" (creates Index.html),
- *      and paste the complete Index.html frontend code into it.
- *
- * 4. DEPLOY AS A WEB APP:
- *    - Click Deploy > New deployment.
- *    - Select type: Web app.
- *    - Execute as: Me (your Google account with Sheet & Drive access).
- *    - Who has access: Anyone (or Anyone within your Google Workspace org).
- *    - Click Deploy, authorize permissions, and open the Web App URL!
- *    - Because Index.html is served directly by doGet() via HtmlService,
- *      google.script.run automatically links the HTML to these functions.
+ * 2. DEPLOY AS A WEB APP (Works standalone AND as the backend for Vercel):
+ *    - Go to https://script.google.com -> New project (or Extensions > Apps Script
+ *      inside an existing Google Sheet).
+ *    - Paste this file into Code.gs.
+ *    - (Optional if hosting UI inside Apps Script too): Add HTML file "Index"
+ *      and paste Index.html.
+ *    - Click Deploy > New deployment > Web app:
+ *        * Execute as: Me
+ *        * Who has access: Anyone
+ *    - Copy the generated Web App URL (https://script.google.com/macros/s/.../exec):
+ *        * For Vercel: Set VITE_APPS_SCRIPT_URL=<that /exec URL> in Vercel
+ *          Environment Variables (or test it inside Admin Dashboard > Settings).
  * ============================================================================
  */
 
-// Optional: If this script is NOT bound directly to the Sheet, paste the Sheet ID here.
+// Optional manual overrides (leave blank to auto-create Sheet & Drive folder):
 var SPREADSHEET_ID = '';
-
-// Required for screenshot uploads: Paste your Google Drive Folder ID here.
-var DRIVE_FOLDER_ID = 'PASTE_YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE';
+var DRIVE_FOLDER_ID = '';
 
 var CREDENTIALS_TAB = 'Credentials';
 var GUIDES_TAB = 'Guides';
+var PROP_SHEET_ID = 'AUTO_SPREADSHEET_ID';
+var PROP_FOLDER_ID = 'AUTO_DRIVE_FOLDER_ID';
+var SESSION_TTL_SECONDS = 21600; // 6 hours
 
 /**
- * Serves Index.html when the deployed Web App URL is opened.
+ * Web App HTTP GET entry point:
+ * - ?action=guides  -> JSON feed for Vercel / external frontend
+ * - ?action=health  -> JSON status check
+ * - no action param -> Serves standalone Index.html via HtmlService
  */
-function doGet() {
+function doGet(e) {
+  var action = e && e.parameter ? String(e.parameter.action || '').trim() : '';
+  if (action) {
+    try {
+      if (action === 'guides') {
+        return jsonOut_({
+          ok: true,
+          guides: getGuides(),
+          syncedAt: new Date().toISOString()
+        });
+      }
+      if (action === 'health') {
+        return jsonOut_({
+          ok: true,
+          service: 'Metrio Group Knowledge Base',
+          timestamp: new Date().toISOString()
+        });
+      }
+      return jsonOut_({ ok: false, error: 'Unsupported GET action: ' + action });
+    } catch (err) {
+      return jsonOut_({ ok: false, error: err && err.message ? err.message : String(err) });
+    }
+  }
+
   return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('Metrio Group IT — Knowledge Base & Guide Editor')
+    .setTitle('Metrio Group — Knowledge Base & Guide Editor')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 /**
- * Helper to open the target Google Sheet and fetch a tab by name.
+ * Web App HTTP POST entry point for Vercel / external frontend.
+ * Accepts text/plain JSON bodies so browsers skip CORS OPTIONS preflight.
  */
-function getSheet_(tabName) {
-  var ss = SPREADSHEET_ID
-    ? SpreadsheetApp.openById(SPREADSHEET_ID)
-    : SpreadsheetApp.getActiveSpreadsheet();
-  var sheet = ss.getSheetByName(tabName);
-  if (!sheet) {
-    throw new Error('Sheet tab "' + tabName + '" was not found.');
+function doPost(e) {
+  try {
+    var raw = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
+    var body = JSON.parse(raw);
+    var action = String(body.action || '').trim();
+    var token = String(body.token || '').trim();
+
+    switch (action) {
+      case 'login':
+        return jsonOut_({ ok: true, data: checkLogin(body.username, body.password) });
+      case 'logout':
+        return jsonOut_({ ok: true, data: logoutSession(token) });
+      case 'guides':
+        return jsonOut_({ ok: true, data: getGuides() });
+      case 'saveGuide':
+        return jsonOut_({ ok: true, data: saveGuide(body.guideId, body.title, body.jsonData, token) });
+      case 'deleteGuide':
+        return jsonOut_({ ok: true, data: deleteGuide(body.guideId, token) });
+      case 'uploadImage':
+        return jsonOut_({ ok: true, data: uploadImageToDrive(body.base64Data, body.fileName, token) });
+      case 'changePassword':
+        return jsonOut_({ ok: true, data: changePassword(body.currentPassword, body.newPassword, token) });
+      case 'listUsers':
+        return jsonOut_({ ok: true, data: listUsers(token) });
+      case 'createEditor':
+        return jsonOut_({ ok: true, data: createEditor(body.username, body.password, body.role, token) });
+      case 'resetPassword':
+        return jsonOut_({ ok: true, data: adminResetUserPassword(body.username, body.newPassword, token) });
+      case 'deleteUser':
+        return jsonOut_({ ok: true, data: deleteUser(body.username, token) });
+      case 'syncDatabase':
+        return jsonOut_({ ok: true, data: syncDatabase(token) });
+      case 'dbStatus':
+        return jsonOut_({ ok: true, data: getDatabaseStatus(token) });
+      default:
+        return jsonOut_({ ok: false, error: 'Unsupported action: ' + action });
+    }
+  } catch (err) {
+    return jsonOut_({ ok: false, error: err && err.message ? err.message : String(err) });
   }
-  return sheet;
+}
+
+function jsonOut_(payload) {
+  return ContentService
+    .createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
 }
 
 /**
- * 1. Validate login credentials against the "Credentials" tab.
- * Columns: A = Username, B = Password
+ * Ensures the Google Sheet database, required tabs, headers, default admin,
+ * and Drive screenshot folder exist. Auto-creates anything missing!
+ */
+function ensureDatabase_() {
+  var props = PropertiesService.getScriptProperties();
+  var ss = null;
+  var createdNewSheet = false;
+
+  if (SPREADSHEET_ID) {
+    ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  } else {
+    var savedId = props.getProperty(PROP_SHEET_ID);
+    if (savedId) {
+      try {
+        ss = SpreadsheetApp.openById(savedId);
+      } catch (ignore) {
+        ss = null;
+      }
+    }
+    if (!ss) {
+      try {
+        ss = SpreadsheetApp.getActiveSpreadsheet();
+      } catch (ignore2) {
+        ss = null;
+      }
+    }
+    if (!ss) {
+      ss = SpreadsheetApp.create('Metrio Group Knowledge Base DB');
+      createdNewSheet = true;
+    }
+    props.setProperty(PROP_SHEET_ID, ss.getId());
+  }
+
+  // Ensure Credentials tab
+  var credSheet = ss.getSheetByName(CREDENTIALS_TAB);
+  if (!credSheet) {
+    var defaultSheet = ss.getSheetByName('Sheet1');
+    if (createdNewSheet && defaultSheet && defaultSheet.getLastRow() === 0) {
+      defaultSheet.setName(CREDENTIALS_TAB);
+      credSheet = defaultSheet;
+    } else {
+      credSheet = ss.insertSheet(CREDENTIALS_TAB);
+    }
+  }
+
+  if (credSheet.getLastRow() === 0) {
+    credSheet.appendRow(['Username', 'Password', 'Role', 'CreatedAt', 'CreatedBy']);
+    credSheet.setFrozenRows(1);
+    credSheet.getRange(1, 1, 1, 5).setFontWeight('bold');
+  } else {
+    var credHeaders = credSheet.getRange(1, 1, 1, Math.max(5, credSheet.getLastColumn())).getValues()[0];
+    if (String(credHeaders[2] || '').trim() !== 'Role') {
+      credSheet.getRange(1, 1, 1, 5).setValues([['Username', 'Password', 'Role', 'CreatedAt', 'CreatedBy']]);
+      credSheet.setFrozenRows(1);
+      credSheet.getRange(1, 1, 1, 5).setFontWeight('bold');
+    }
+  }
+
+  // Seed default admin account if no accounts exist below header row
+  if (credSheet.getLastRow() <= 1) {
+    var initialHash = hashPassword_('admin123');
+    credSheet.appendRow(['admin', initialHash, 'admin', new Date().toISOString(), 'system']);
+  }
+
+  // Ensure Guides tab
+  var guidesSheet = ss.getSheetByName(GUIDES_TAB);
+  if (!guidesSheet) {
+    guidesSheet = ss.insertSheet(GUIDES_TAB);
+  }
+  if (guidesSheet.getLastRow() === 0) {
+    guidesSheet.appendRow(['ID', 'Title', 'JSON_Data', 'Date', 'UpdatedBy']);
+    guidesSheet.setFrozenRows(1);
+    guidesSheet.getRange(1, 1, 1, 5).setFontWeight('bold');
+  } else {
+    var guideHeaders = guidesSheet.getRange(1, 1, 1, Math.max(5, guidesSheet.getLastColumn())).getValues()[0];
+    if (!String(guideHeaders[4] || '').trim()) {
+      guidesSheet.getRange(1, 5).setValue('UpdatedBy').setFontWeight('bold');
+    }
+  }
+
+  return {
+    spreadsheet: ss,
+    credSheet: credSheet,
+    guidesSheet: guidesSheet,
+    createdNewSheet: createdNewSheet
+  };
+}
+
+function ensureDriveFolder_() {
+  var props = PropertiesService.getScriptProperties();
+  var folder = null;
+
+  if (DRIVE_FOLDER_ID && DRIVE_FOLDER_ID !== 'PASTE_YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE') {
+    folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    return folder;
+  }
+
+  var savedFolderId = props.getProperty(PROP_FOLDER_ID);
+  if (savedFolderId) {
+    try {
+      folder = DriveApp.getFolderById(savedFolderId);
+      if (!folder.isTrashed()) {
+        return folder;
+      }
+    } catch (ignore) {
+      folder = null;
+    }
+  }
+
+  folder = DriveApp.createFolder('Metrio Group Guide Screenshots');
+  props.setProperty(PROP_FOLDER_ID, folder.getId());
+  return folder;
+}
+
+/**
+ * Password hashing & verification (salted SHA-256)
+ */
+function hashPassword_(plainText) {
+  var salt = Utilities.getUuid().replace(/-/g, '').substring(0, 16);
+  var digest = sha256Hex_(salt + ':' + String(plainText || ''));
+  return 'sha256$' + salt + '$' + digest;
+}
+
+function verifyPassword_(plainText, storedValue) {
+  var input = String(plainText || '');
+  var stored = String(storedValue || '');
+  if (!stored) return { ok: false, needsUpgrade: false };
+
+  if (stored.indexOf('sha256$') === 0) {
+    var parts = stored.split('$');
+    if (parts.length !== 3) return { ok: false, needsUpgrade: false };
+    var salt = parts[1];
+    var expected = parts[2];
+    var actual = sha256Hex_(salt + ':' + input);
+    return { ok: safeEqual_(actual, expected), needsUpgrade: false };
+  }
+
+  // Legacy plaintext compatibility: auto-upgrades to salted hash on login
+  var matches = safeEqual_(input, stored);
+  return { ok: matches, needsUpgrade: matches };
+}
+
+function sha256Hex_(text) {
+  var raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
+  var hex = '';
+  for (var i = 0; i < raw.length; i++) {
+    var b = raw[i];
+    if (b < 0) b += 256;
+    var s = b.toString(16);
+    if (s.length === 1) s = '0' + s;
+    hex += s;
+  }
+  return hex;
+}
+
+function safeEqual_(a, b) {
+  var strA = String(a || '');
+  var strB = String(b || '');
+  if (strA.length !== strB.length) return false;
+  var diff = 0;
+  for (var i = 0; i < strA.length; i++) {
+    diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Session token management
+ */
+function createSession_(username, role) {
+  var token = Utilities.getUuid() + '-' + sha256Hex_(username + ':' + new Date().getTime() + ':' + Utilities.getUuid()).substring(0, 24);
+  var cache = CacheService.getScriptCache();
+  cache.put('sess:' + token, JSON.stringify({ username: username, role: role }), SESSION_TTL_SECONDS);
+  return token;
+}
+
+function requireAuth_(token) {
+  var cleanToken = String(token || '').trim();
+  if (!cleanToken) {
+    throw new Error('Authentication required. Please sign in.');
+  }
+  var cache = CacheService.getScriptCache();
+  var raw = cache.get('sess:' + cleanToken);
+  if (!raw) {
+    throw new Error('Session expired or invalid. Please sign in again.');
+  }
+  var session = JSON.parse(raw);
+  // Slide expiration window
+  cache.put('sess:' + cleanToken, raw, SESSION_TTL_SECONDS);
+  return session;
+}
+
+function requireAdmin_(token) {
+  var session = requireAuth_(token);
+  if (session.role !== 'admin') {
+    throw new Error('Admin permission required.');
+  }
+  return session;
+}
+
+function logoutSession(token) {
+  var cleanToken = String(token || '').trim();
+  if (cleanToken) {
+    CacheService.getScriptCache().remove('sess:' + cleanToken);
+  }
+  return { success: true };
+}
+
+/**
+ * 1. Validate login credentials against "Credentials" tab and issue session token.
  */
 function checkLogin(username, password) {
-  var sheet = getSheet_(CREDENTIALS_TAB);
+  var db = ensureDatabase_();
+  var sheet = db.credSheet;
   var rows = sheet.getDataRange().getValues();
   var targetUser = String(username || '').trim();
   var targetPass = String(password || '');
 
   if (!targetUser || !targetPass) {
-    return false;
+    return { valid: false };
   }
 
   for (var i = 1; i < rows.length; i++) {
     var rowUser = String(rows[i][0] || '').trim();
     var rowPass = String(rows[i][1] || '');
-    if (rowUser === targetUser && rowPass === targetPass) {
-      return true;
+    var rawRole = String(rows[i][2] || '').trim().toLowerCase();
+    var rowRole = rawRole === 'admin' || (!rawRole && rowUser.toLowerCase() === 'admin') ? 'admin' : 'editor';
+
+    if (rowUser.toLowerCase() === targetUser.toLowerCase()) {
+      var check = verifyPassword_(targetPass, rowPass);
+      if (check.ok) {
+        if (check.needsUpgrade) {
+          sheet.getRange(i + 1, 2).setValue(hashPassword_(targetPass));
+        }
+        if (!rawRole) {
+          sheet.getRange(i + 1, 3).setValue(rowRole);
+        }
+        var token = createSession_(rowUser, rowRole);
+        return {
+          valid: true,
+          token: token,
+          username: rowUser,
+          role: rowRole
+        };
+      }
+      return { valid: false };
     }
   }
-  return false;
+  return { valid: false };
 }
 
 /**
- * 2. Read all rows from the "Guides" tab for the Public Portal and Admin Dashboard.
- * Columns: A = ID, B = Title, C = JSON_Data, D = Date
+ * 2. Read all rows from "Guides" tab (public read-only).
  */
 function getGuides() {
-  var sheet = getSheet_(GUIDES_TAB);
+  var db = ensureDatabase_();
+  var sheet = db.guidesSheet;
   var rows = sheet.getDataRange().getValues();
   var guides = [];
 
@@ -123,17 +412,17 @@ function getGuides() {
     });
   }
 
-  // Return newest guides first
   guides.reverse();
   return guides;
 }
 
 /**
- * 3. Append a new row or update an existing row in the "Guides" tab.
- * Columns: A = ID, B = Title, C = JSON_Data, D = Date
+ * 3. Create or update a guide in "Guides" tab (requires signed-in admin or editor).
  */
-function saveGuide(guideId, title, jsonData) {
-  var sheet = getSheet_(GUIDES_TAB);
+function saveGuide(guideId, title, jsonData, token) {
+  var session = requireAuth_(token);
+  var db = ensureDatabase_();
+  var sheet = db.guidesSheet;
   var rows = sheet.getDataRange().getValues();
   var finalId = String(guideId || '').trim() || 'guide-' + new Date().getTime();
   var cleanTitle = String(title || '').trim() || 'Untitled Guide';
@@ -142,31 +431,22 @@ function saveGuide(guideId, title, jsonData) {
 
   for (var i = 1; i < rows.length; i++) {
     if (String(rows[i][0] || '').trim() === finalId) {
-      var rowNumber = i + 1;
-      sheet.getRange(rowNumber, 1, 1, 4).setValues([[finalId, cleanTitle, cleanJson, nowIso]]);
-      return {
-        success: true,
-        id: finalId,
-        title: cleanTitle,
-        date: nowIso
-      };
+      sheet.getRange(i + 1, 1, 1, 5).setValues([[finalId, cleanTitle, cleanJson, nowIso, session.username]]);
+      return { success: true, id: finalId, title: cleanTitle, date: nowIso };
     }
   }
 
-  sheet.appendRow([finalId, cleanTitle, cleanJson, nowIso]);
-  return {
-    success: true,
-    id: finalId,
-    title: cleanTitle,
-    date: nowIso
-  };
+  sheet.appendRow([finalId, cleanTitle, cleanJson, nowIso, session.username]);
+  return { success: true, id: finalId, title: cleanTitle, date: nowIso };
 }
 
 /**
- * Optional helper: Delete a guide row by ID from the "Guides" tab.
+ * 4. Delete a guide row by ID (requires signed-in admin or editor).
  */
-function deleteGuide(guideId) {
-  var sheet = getSheet_(GUIDES_TAB);
+function deleteGuide(guideId, token) {
+  requireAuth_(token);
+  var db = ensureDatabase_();
+  var sheet = db.guidesSheet;
   var rows = sheet.getDataRange().getValues();
   var targetId = String(guideId || '').trim();
 
@@ -180,9 +460,10 @@ function deleteGuide(guideId) {
 }
 
 /**
- * 4. Decode Base64 image data, save it to Google Drive, and return a shareable image URL.
+ * 5. Upload screenshot to Google Drive folder (requires signed-in admin or editor).
  */
-function uploadImageToDrive(base64Data, fileName) {
+function uploadImageToDrive(base64Data, fileName, token) {
+  requireAuth_(token);
   if (!base64Data) {
     throw new Error('No image data provided.');
   }
@@ -190,7 +471,6 @@ function uploadImageToDrive(base64Data, fileName) {
   var mimeType = 'image/png';
   var rawBase64 = String(base64Data);
   var dataUriMatch = rawBase64.match(/^data:([^;]+);base64,(.+)$/);
-
   if (dataUriMatch) {
     mimeType = dataUriMatch[1];
     rawBase64 = dataUriMatch[2];
@@ -199,14 +479,199 @@ function uploadImageToDrive(base64Data, fileName) {
   var bytes = Utilities.base64Decode(rawBase64);
   var safeName = String(fileName || 'screenshot-' + new Date().getTime() + '.png');
   var blob = Utilities.newBlob(bytes, mimeType, safeName);
-
-  var folder = (DRIVE_FOLDER_ID && DRIVE_FOLDER_ID !== 'PASTE_YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE')
-    ? DriveApp.getFolderById(DRIVE_FOLDER_ID)
-    : DriveApp.getRootFolder();
-
+  var folder = ensureDriveFolder_();
   var file = folder.createFile(blob);
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
 
-  // Direct high-resolution thumbnail URL that renders reliably inside <img> tags
   return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w2000';
+}
+
+/**
+ * 6. Change own password (available to signed-in admin or editor).
+ */
+function changePassword(currentPassword, newPassword, token) {
+  var session = requireAuth_(token);
+  var curr = String(currentPassword || '');
+  var next = String(newPassword || '');
+
+  if (next.length < 6) {
+    throw new Error('New password must be at least 6 characters.');
+  }
+
+  var db = ensureDatabase_();
+  var sheet = db.credSheet;
+  var rows = sheet.getDataRange().getValues();
+
+  for (var i = 1; i < rows.length; i++) {
+    var rowUser = String(rows[i][0] || '').trim();
+    if (rowUser.toLowerCase() === session.username.toLowerCase()) {
+      var check = verifyPassword_(curr, String(rows[i][1] || ''));
+      if (!check.ok) {
+        throw new Error('Current password is incorrect.');
+      }
+      sheet.getRange(i + 1, 2).setValue(hashPassword_(next));
+      return { success: true, username: rowUser };
+    }
+  }
+  throw new Error('Account record not found.');
+}
+
+/**
+ * 7. List all accounts (ADMIN ONLY — never returns passwords/hashes).
+ */
+function listUsers(token) {
+  requireAdmin_(token);
+  var db = ensureDatabase_();
+  var rows = db.credSheet.getDataRange().getValues();
+  var users = [];
+
+  for (var i = 1; i < rows.length; i++) {
+    var uname = String(rows[i][0] || '').trim();
+    if (!uname) continue;
+    var rawRole = String(rows[i][2] || '').trim().toLowerCase();
+    var role = rawRole === 'admin' || (!rawRole && uname.toLowerCase() === 'admin') ? 'admin' : 'editor';
+    var createdAt = rows[i][3] instanceof Date ? rows[i][3].toISOString() : String(rows[i][3] || '');
+    var createdBy = String(rows[i][4] || '').trim();
+    users.push({
+      username: uname,
+      role: role,
+      createdAt: createdAt,
+      createdBy: createdBy || 'system'
+    });
+  }
+  return users;
+}
+
+/**
+ * 8. Create a new Editor (or Admin) account (ADMIN ONLY).
+ */
+function createEditor(newUsername, newPassword, role, token) {
+  var session = requireAdmin_(token);
+  var cleanUser = String(newUsername || '').trim();
+  var cleanPass = String(newPassword || '');
+  var cleanRole = String(role || 'editor').trim().toLowerCase() === 'admin' ? 'admin' : 'editor';
+
+  if (!cleanUser || !/^[a-zA-Z0-9._-]{3,40}$/.test(cleanUser)) {
+    throw new Error('Username must be 3-40 characters (letters, numbers, dot, underscore, hyphen).');
+  }
+  if (cleanPass.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+
+  var db = ensureDatabase_();
+  var sheet = db.credSheet;
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim().toLowerCase() === cleanUser.toLowerCase()) {
+      throw new Error('Username "' + cleanUser + '" already exists.');
+    }
+  }
+
+  var nowIso = new Date().toISOString();
+  sheet.appendRow([cleanUser, hashPassword_(cleanPass), cleanRole, nowIso, session.username]);
+
+  return {
+    success: true,
+    user: {
+      username: cleanUser,
+      role: cleanRole,
+      createdAt: nowIso,
+      createdBy: session.username
+    }
+  };
+}
+
+/**
+ * 9. Reset any user's password (ADMIN ONLY).
+ */
+function adminResetUserPassword(targetUsername, newPassword, token) {
+  requireAdmin_(token);
+  var cleanTarget = String(targetUsername || '').trim();
+  var nextPass = String(newPassword || '');
+  if (nextPass.length < 6) {
+    throw new Error('New password must be at least 6 characters.');
+  }
+
+  var db = ensureDatabase_();
+  var sheet = db.credSheet;
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var rowUser = String(rows[i][0] || '').trim();
+    if (rowUser.toLowerCase() === cleanTarget.toLowerCase()) {
+      sheet.getRange(i + 1, 2).setValue(hashPassword_(nextPass));
+      return { success: true, username: rowUser };
+    }
+  }
+  throw new Error('User not found.');
+}
+
+/**
+ * 10. Delete an editor/user account (ADMIN ONLY).
+ */
+function deleteUser(targetUsername, token) {
+  var session = requireAdmin_(token);
+  var cleanTarget = String(targetUsername || '').trim();
+  if (!cleanTarget) throw new Error('Username is required.');
+  if (cleanTarget.toLowerCase() === session.username.toLowerCase()) {
+    throw new Error('You cannot delete your own currently signed-in admin account.');
+  }
+
+  var db = ensureDatabase_();
+  var sheet = db.credSheet;
+  var rows = sheet.getDataRange().getValues();
+
+  // Ensure at least one admin always remains
+  var adminCount = 0;
+  var targetRow = -1;
+  var targetRole = 'editor';
+
+  for (var i = 1; i < rows.length; i++) {
+    var rowUser = String(rows[i][0] || '').trim();
+    var rawRole = String(rows[i][2] || '').trim().toLowerCase();
+    var rowRole = rawRole === 'admin' || (!rawRole && rowUser.toLowerCase() === 'admin') ? 'admin' : 'editor';
+    if (rowRole === 'admin') adminCount++;
+    if (rowUser.toLowerCase() === cleanTarget.toLowerCase()) {
+      targetRow = i + 1;
+      targetRole = rowRole;
+    }
+  }
+
+  if (targetRow === -1) {
+    throw new Error('User not found.');
+  }
+  if (targetRole === 'admin' && adminCount <= 1) {
+    throw new Error('Cannot delete the last remaining admin account.');
+  }
+
+  sheet.deleteRow(targetRow);
+  return { success: true, username: cleanTarget };
+}
+
+/**
+ * 11. Auto-create/verify Google Sheet DB + Drive Folder and return full sync status (ADMIN ONLY).
+ */
+function syncDatabase(token) {
+  requireAdmin_(token);
+  var db = ensureDatabase_();
+  var folder = ensureDriveFolder_();
+  var guides = getGuides();
+  var userCount = Math.max(0, db.credSheet.getLastRow() - 1);
+
+  return {
+    success: true,
+    createdNewSheet: db.createdNewSheet,
+    spreadsheetId: db.spreadsheet.getId(),
+    spreadsheetUrl: db.spreadsheet.getUrl(),
+    spreadsheetName: db.spreadsheet.getName(),
+    folderId: folder.getId(),
+    folderUrl: folder.getUrl(),
+    guideCount: guides.length,
+    userCount: userCount,
+    syncedAt: new Date().toISOString(),
+    guides: guides
+  };
+}
+
+function getDatabaseStatus(token) {
+  return syncDatabase(token);
 }
