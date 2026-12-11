@@ -2,6 +2,7 @@ import {FormEvent, useCallback, useEffect, useState} from 'react';
 import {
   ArrowLeft,
   Check,
+  Copy,
   Database,
   ExternalLink,
   KeyRound,
@@ -13,22 +14,27 @@ import {
 import {
   adminResetPassword,
   autoCreateAndSyncDatabase,
+  buildShareablePortalUrl,
   changeOwnPassword,
   checkLogin,
   createEditorAccount,
   DatabaseSyncStatus,
   deleteEditorAccount,
   EditorAccount,
+  getPendingLocalGuides,
   getSyncEndpointUrl,
   hasAppsScriptRuntime,
   hasEnvSyncEndpoint,
   isMemoryPreviewToken,
   listUsers,
+  saveGuide,
   setRuntimeSyncEndpointUrl,
   testSyncConnection,
+  uploadImageToDrive,
   UserRole,
   validateAppsScriptExecUrl,
 } from '../services/appsScriptClient';
+import {formatDateDDMonthYYYY} from '../utils/dateFormat';
 
 interface AdminSettingsPanelProps {
   username: string;
@@ -63,6 +69,7 @@ export function AdminSettingsPanel({
   const [testingConn, setTestingConn] = useState(false);
   const [syncingDb, setSyncingDb] = useState(false);
   const [syncStatus, setSyncStatus] = useState<DatabaseSyncStatus | null>(null);
+  const [copiedPortalLink, setCopiedPortalLink] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<{type: 'ok' | 'err'; text: string} | null>(
     null,
   );
@@ -165,6 +172,7 @@ export function AdminSettingsPanel({
   async function handleConnectAndSyncDb() {
     setSyncFeedback(null);
     let activeToken = token;
+    const pendingLocal = getPendingLocalGuides();
 
     if (!hasAppsScriptRuntime()) {
       const trimmed = endpointInput.trim();
@@ -227,15 +235,46 @@ export function AdminSettingsPanel({
     }
 
     try {
-      const status = await autoCreateAndSyncDatabase(activeToken);
+      let status = await autoCreateAndSyncDatabase(activeToken);
+      const existingIds = new Set((status.guides || []).map((g) => g.id));
+      const unsyncedGuides = pendingLocal.filter((g) => !existingIds.has(g.id));
+
+      let pushedCount = 0;
+      for (const localGuide of unsyncedGuides) {
+        const preparedSteps = await Promise.all(
+          localGuide.steps.map(async (step) => {
+            if (step.imageSrc && step.imageSrc.startsWith('data:image/')) {
+              const driveUrl = await uploadImageToDrive(
+                step.imageSrc,
+                step.imageName || 'screenshot.png',
+                activeToken,
+              );
+              return {...step, imageSrc: driveUrl};
+            }
+            return step;
+          }),
+        );
+        await saveGuide(localGuide.id, localGuide.title, preparedSteps, activeToken);
+        pushedCount += 1;
+      }
+
+      if (pushedCount > 0) {
+        status = await autoCreateAndSyncDatabase(activeToken);
+      }
+
       setSyncStatus(status);
       await onGuidesSynced();
       await loadUsers(activeToken);
+
+      const baseMsg = status.createdNewSheet
+        ? 'Created new Google Sheet database & synced guides.'
+        : 'Google Sheet database verified & synced.';
       setSyncFeedback({
         type: 'ok',
-        text: status.createdNewSheet
-          ? 'Created new Google Sheet database & synced guides.'
-          : 'Google Sheet database verified & synced.',
+        text:
+          pushedCount > 0
+            ? `${baseMsg} Pushed ${pushedCount} local ${pushedCount === 1 ? 'guide' : 'guides'} to Google Sheets.`
+            : baseMsg,
       });
     } catch (err) {
       setSyncFeedback({
@@ -244,6 +283,18 @@ export function AdminSettingsPanel({
       });
     } finally {
       setSyncingDb(false);
+    }
+  }
+
+  async function handleCopyShareablePortalUrl() {
+    const shareUrl = buildShareablePortalUrl();
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedPortalLink(true);
+      setTimeout(() => setCopiedPortalLink(false), 2200);
+    } catch {
+      // Fallback: ignore clipboard error if permissions blocked
     }
   }
 
@@ -584,6 +635,43 @@ export function AdminSettingsPanel({
                 </div>
               </div>
             )}
+
+            {(syncStatus || Boolean(getSyncEndpointUrl())) && (
+              <div
+                className="mt-4 pt-4 border-t space-y-2.5 text-xs"
+                style={{borderColor: 'var(--glass-border)', color: 'var(--text-muted)'}}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-semibold" style={{color: 'var(--text-main)'}}>
+                      Shareable Public Link
+                    </p>
+                    <p className="mt-0.5 leading-relaxed">
+                      {hasEnvSyncEndpoint() || hasAppsScriptRuntime()
+                        ? 'Your portal URL automatically loads guides from Google Sheets for everyone.'
+                        : 'Send this link (includes ?sheet=...) so external visitors load your synced Google Sheet guides without configuring settings. For a shorter URL without ?sheet=, set VITE_APPS_SCRIPT_URL in Vercel Environment Variables and redeploy.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyShareablePortalUrl()}
+                    className="btn-secondary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {copiedPortalLink ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" style={{color: 'var(--accent-gold)'}} />
+                        <span>Copied Link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Shareable Portal Link</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
         ) : (
           <section className="glass-panel p-6 sm:p-7">
@@ -737,9 +825,7 @@ export function AdminSettingsPanel({
                   {users.map((acc) => {
                     const isSelf = acc.username.toLowerCase() === username.toLowerCase();
                     const isBusy = busyUser === acc.username;
-                    const dateText = acc.createdAt
-                      ? new Date(acc.createdAt).toLocaleDateString()
-                      : '—';
+                    const dateText = acc.createdAt ? formatDateDDMonthYYYY(acc.createdAt) : '—';
 
                     return (
                       <tr

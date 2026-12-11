@@ -65,7 +65,42 @@ declare global {
 }
 
 const ENV_APPS_SCRIPT_URL = String(import.meta.env.VITE_APPS_SCRIPT_URL || '').trim();
-let runtimeEndpointUrl = ENV_APPS_SCRIPT_URL;
+
+function parseAppsScriptUrlFromQuery(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const sheetId = (params.get('sheet') || '').trim();
+    if (!sheetId || !/^[A-Za-z0-9_-]{20,240}$/.test(sheetId)) {
+      return '';
+    }
+    const domain = (params.get('domain') || '').trim();
+    if (domain && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) {
+      return `https://script.google.com/a/macros/${domain}/s/${sheetId}/exec`;
+    }
+    return `https://script.google.com/macros/s/${sheetId}/exec`;
+  } catch {
+    return '';
+  }
+}
+
+function extractSheetParams(execUrl: string): {sheet: string; domain?: string} | null {
+  const stdMatch = execUrl.match(
+    /^https:\/\/script\.google\.com\/macros\/s\/([A-Za-z0-9_-]{20,240})\/exec/i,
+  );
+  if (stdMatch) {
+    return {sheet: stdMatch[1]};
+  }
+  const wsMatch = execUrl.match(
+    /^https:\/\/script\.google\.com\/a\/macros\/([a-z0-9.-]+\.[a-z]{2,})\/s\/([A-Za-z0-9_-]{20,240})\/exec/i,
+  );
+  if (wsMatch) {
+    return {domain: wsMatch[1], sheet: wsMatch[2]};
+  }
+  return null;
+}
+
+let runtimeEndpointUrl = ENV_APPS_SCRIPT_URL || parseAppsScriptUrlFromQuery();
 
 export function hasAppsScriptRuntime(): boolean {
   return typeof window !== 'undefined' && Boolean(window.google?.script?.run);
@@ -81,6 +116,42 @@ export function hasEnvSyncEndpoint(): boolean {
 
 export function setRuntimeSyncEndpointUrl(url: string): void {
   runtimeEndpointUrl = url.trim();
+  if (
+    typeof window !== 'undefined' &&
+    !hasAppsScriptRuntime() &&
+    !ENV_APPS_SCRIPT_URL &&
+    runtimeEndpointUrl
+  ) {
+    const parsed = extractSheetParams(runtimeEndpointUrl);
+    if (parsed) {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.set('sheet', parsed.sheet);
+      if (parsed.domain) {
+        nextUrl.searchParams.set('domain', parsed.domain);
+      } else {
+        nextUrl.searchParams.delete('domain');
+      }
+      window.history.replaceState({}, '', nextUrl.toString());
+    }
+  }
+}
+
+export function buildShareablePortalUrl(guideId?: string | null): string {
+  if (typeof window === 'undefined') return '';
+  const url = new URL(window.location.origin + window.location.pathname);
+  if (!hasAppsScriptRuntime() && !ENV_APPS_SCRIPT_URL && runtimeEndpointUrl) {
+    const parsed = extractSheetParams(runtimeEndpointUrl);
+    if (parsed) {
+      url.searchParams.set('sheet', parsed.sheet);
+      if (parsed.domain) {
+        url.searchParams.set('domain', parsed.domain);
+      }
+    }
+  }
+  if (guideId) {
+    url.searchParams.set('guide', guideId);
+  }
+  return url.toString();
 }
 
 export function isMemoryPreviewToken(token: string): boolean {
@@ -189,6 +260,10 @@ function parseGuideRows(rows: SheetGuideRow[]): SavedGuide[] {
       steps: parsedSteps,
     };
   });
+}
+
+export function getPendingLocalGuides(): SavedGuide[] {
+  return parseGuideRows(memoryGuides.filter((g) => g.id !== 'guide-starter-network'));
 }
 
 async function parseAppsScriptResponse<T>(response: Response): Promise<T> {

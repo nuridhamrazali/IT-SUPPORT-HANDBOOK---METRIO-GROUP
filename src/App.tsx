@@ -8,6 +8,7 @@ import {
   FileCode2,
   Hash,
   ImagePlus,
+  Link2,
   Lock,
   LogOut,
   Pencil,
@@ -30,6 +31,7 @@ import {
   StepCanvasStage,
 } from './components/StepCanvasStage';
 import {
+  buildShareablePortalUrl,
   checkLogin,
   deleteGuide,
   getGuides,
@@ -40,6 +42,7 @@ import {
   UserRole,
 } from './services/appsScriptClient';
 import {GuideStep, SavedGuide} from './utils/appsScriptTemplates';
+import {formatDateDDMonthYYYY} from './utils/dateFormat';
 
 const PAGE_WALLPAPER = '/src/assets/images/panoramic_forestscape_wallpaper_1796950091929.jpg';
 const SAMPLE_IMAGE = '/assets/aistudio/vortex-bp-hero_423c927b.jpg';
@@ -119,10 +122,29 @@ export default function App() {
   const [wallpaperLoaded, setWallpaperLoaded] = useState(true);
   const [logoLoaded, setLogoLoaded] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
+  const [copiedLinkKey, setCopiedLinkKey] = useState<string | null>(null);
 
+  const initialGuideParamRef = useRef<string | null>(
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('guide')?.trim() || null
+      : null,
+  );
   const stepSeqRef = useRef(2);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const selectReadingGuide = useCallback((guideId: string | null) => {
+    setReadingGuideId(guideId);
+    if (typeof window !== 'undefined') {
+      const nextUrl = new URL(window.location.href);
+      if (guideId) {
+        nextUrl.searchParams.set('guide', guideId);
+      } else {
+        nextUrl.searchParams.delete('guide');
+      }
+      window.history.replaceState({}, '', nextUrl.toString());
+    }
+  }, []);
 
   const refreshGuides = useCallback(async () => {
     setGuidesLoading(true);
@@ -130,6 +152,14 @@ export default function App() {
     try {
       const rows = await getGuides();
       setGuides(rows);
+      if (initialGuideParamRef.current) {
+        const targetId = initialGuideParamRef.current;
+        initialGuideParamRef.current = null;
+        const matched = rows.find((g) => g.id === targetId);
+        if (matched) {
+          selectReadingGuide(matched.id);
+        }
+      }
     } catch (err) {
       setGuidesError(
         err instanceof Error ? err.message : 'Unable to fetch guides from Google Sheets.',
@@ -137,11 +167,25 @@ export default function App() {
     } finally {
       setGuidesLoading(false);
     }
-  }, []);
+  }, [selectReadingGuide]);
 
   useEffect(() => {
     void refreshGuides();
   }, [refreshGuides]);
+
+  async function handleCopyShareLink(guideId: string | null, key: string) {
+    const shareUrl = buildShareablePortalUrl(guideId);
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLinkKey(key);
+      setTimeout(() => {
+        setCopiedLinkKey((curr) => (curr === key ? null : curr));
+      }, 2200);
+    } catch {
+      // Ignore clipboard write failures when blocked by browser permissions
+    }
+  }
 
   // Render company logo inside a crisp circular white + gold-ringed favicon for browser tabs
   useEffect(() => {
@@ -230,7 +274,7 @@ export default function App() {
         setLoginModalOpen(false);
         setUsername('');
         setPassword('');
-        setReadingGuideId(null);
+        selectReadingGuide(null);
         setAdminView('guides');
         setActiveSection('admin');
       } else {
@@ -256,7 +300,7 @@ export default function App() {
     setAuthUser(null);
     setAdminView('guides');
     setActiveDrawStepId(null);
-    setReadingGuideId(null);
+    selectReadingGuide(null);
     setActiveSection('public');
   }
 
@@ -301,7 +345,7 @@ export default function App() {
     try {
       await deleteGuide(guideId, authUser.token);
       if (readingGuideId === guideId) {
-        setReadingGuideId(null);
+        selectReadingGuide(null);
       }
       await refreshGuides();
     } catch (err) {
@@ -339,11 +383,11 @@ export default function App() {
         type: 'ok',
         text: isAppsScriptHosted()
           ? 'Saved to Google Sheets'
-          : 'Published to portal (connect Apps Script URL in Settings to sync Google Sheets)',
+          : 'Saved in browser preview only — connect Apps Script URL in Settings before sharing links',
       });
       setTimeout(() => {
         setSaveFeedback((curr) => (curr?.type === 'ok' ? null : curr));
-      }, 2800);
+      }, 3400);
     } catch (err) {
       setSaveFeedback({
         type: 'err',
@@ -577,7 +621,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setReadingGuideId(null);
+              selectReadingGuide(null);
               setActiveSection(isAdmin ? 'admin' : 'public');
             }}
             className="flex items-center gap-3.5 whitespace-nowrap shrink-0 cursor-pointer text-left"
@@ -619,7 +663,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setReadingGuideId(null);
+                  selectReadingGuide(null);
                   setActiveSection('public');
                 }}
                 className="whitespace-nowrap shrink-0 cursor-pointer hover:underline underline-offset-4"
@@ -696,14 +740,36 @@ export default function App() {
           {readingGuide ? (
             /* Clean Read-Only Guide View (Zero Editing Tools) */
             <div className="max-w-4xl mx-auto">
-              <button
-                type="button"
-                onClick={() => setReadingGuideId(null)}
-                className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 mb-6 cursor-pointer"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>Back to Knowledge Base</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                <button
+                  type="button"
+                  onClick={() => selectReadingGuide(null)}
+                  className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back to Knowledge Base</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopyShareLink(readingGuide.id, `reader-${readingGuide.id}`)
+                  }
+                  className="btn-secondary px-3.5 py-2 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedLinkKey === `reader-${readingGuide.id}` ? (
+                    <>
+                      <Check className="w-4 h-4" style={{color: 'var(--accent-gold)'}} />
+                      <span>Copied Link</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-4 h-4" />
+                      <span>Copy Guide Link</span>
+                    </>
+                  )}
+                </button>
+              </div>
 
               <article className="glass-panel p-7 sm:p-10">
                 <div
@@ -712,13 +778,7 @@ export default function App() {
                 >
                   <span className="label-kicker">Published Guide</span>
                   <span aria-hidden="true">·</span>
-                  <span>
-                    {new Date(readingGuide.createdAt).toLocaleDateString(undefined, {
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                    })}
-                  </span>
+                  <span>{formatDateDDMonthYYYY(readingGuide.createdAt)}</span>
                   <span aria-hidden="true">·</span>
                   <span>
                     {readingGuide.steps.length}{' '}
@@ -862,11 +922,7 @@ export default function App() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                   {filteredPublicGuides.map((guide) => {
-                    const dateLabel = new Date(guide.createdAt).toLocaleDateString(undefined, {
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                    });
+                    const dateLabel = formatDateDDMonthYYYY(guide.createdAt);
                     return (
                       <article
                         key={guide.id}
@@ -902,16 +958,35 @@ export default function App() {
                         </div>
 
                         <div
-                          className="pt-4 border-t flex items-center justify-between"
+                          className="pt-4 border-t flex items-center justify-between gap-2"
                           style={{borderColor: 'var(--glass-border)'}}
                         >
                           <button
                             type="button"
-                            onClick={() => setReadingGuideId(guide.id)}
+                            onClick={() => selectReadingGuide(guide.id)}
                             className="btn-primary px-4 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
                             <BookOpen className="w-3.5 h-3.5" />
                             <span>Read Guide</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyShareLink(guide.id, `public-${guide.id}`)}
+                            className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            aria-label={`Copy share link for ${guide.title}`}
+                          >
+                            {copiedLinkKey === `public-${guide.id}` ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" style={{color: 'var(--accent-gold)'}} />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Link2 className="w-3.5 h-3.5" />
+                                <span>Copy Link</span>
+                              </>
+                            )}
                           </button>
                         </div>
                       </article>
@@ -962,6 +1037,24 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-3 shrink-0">
                   <button
                     type="button"
+                    onClick={() => void handleCopyShareLink(null, 'portal')}
+                    className="btn-secondary px-4 py-2.5 text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {copiedLinkKey === 'portal' ? (
+                      <>
+                        <Check className="w-4 h-4" style={{color: 'var(--accent-gold)'}} />
+                        <span>Copied Link</span>
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-4 h-4" />
+                        <span>Copy Public Link</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setAdminView('settings')}
                     className="btn-secondary px-4 py-2.5 text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
@@ -991,6 +1084,29 @@ export default function App() {
                 </div>
               </div>
 
+              {!isAppsScriptHosted() && (
+                <div className="callout-box p-4 sm:p-5 mb-6 flex flex-wrap items-center justify-between gap-4">
+                  <div className="text-xs sm:text-sm" style={{color: 'var(--text-muted)'}}>
+                    <strong style={{color: 'var(--text-main)'}}>
+                      Google Sheet link not attached to this browser URL yet.
+                    </strong>{' '}
+                    External visitors opening the plain page URL will only see default guides until
+                    you connect your Apps Script <code className="font-mono-code">/exec</code> URL
+                    in Settings (and share the generated link or set{' '}
+                    <code className="font-mono-code">VITE_APPS_SCRIPT_URL</code> in Vercel).
+                  </div>
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setAdminView('settings')}
+                      className="btn-secondary px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Connect in Settings
+                    </button>
+                  )}
+                </div>
+              )}
+
               {guides.length === 0 ? (
                 <div className="glass-panel p-10 text-center">
                   <p className="label-kicker mb-2">No Guides Yet</p>
@@ -1012,11 +1128,7 @@ export default function App() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                   {guides.map((guide) => {
-                    const createdLabel = new Date(guide.createdAt).toLocaleDateString(undefined, {
-                      year: 'numeric',
-                      month: 'short',
-                      day: 'numeric',
-                    });
+                    const createdLabel = formatDateDDMonthYYYY(guide.createdAt);
                     const isDeleting = Boolean(deletingIds[guide.id]);
                     return (
                       <article
@@ -1053,28 +1165,54 @@ export default function App() {
                         </div>
 
                         <div
-                          className="flex items-center justify-between gap-3 pt-4 border-t"
+                          className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t"
                           style={{borderColor: 'var(--glass-border)'}}
                         >
                           <button
                             type="button"
                             onClick={() => handleEditGuide(guide)}
-                            className="btn-primary px-4 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            className="btn-primary px-3.5 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                             <span>Edit</span>
                           </button>
 
-                          <button
-                            type="button"
-                            disabled={isDeleting}
-                            onClick={() => void handleDeleteGuide(guide.id)}
-                            className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
-                            aria-label={`Delete ${guide.title}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyShareLink(guide.id, `admin-${guide.id}`)
+                              }
+                              className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                              aria-label={`Copy share link for ${guide.title}`}
+                            >
+                              {copiedLinkKey === `admin-${guide.id}` ? (
+                                <>
+                                  <Check
+                                    className="w-3.5 h-3.5"
+                                    style={{color: 'var(--accent-gold)'}}
+                                  />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Link2 className="w-3.5 h-3.5" />
+                                  <span>Copy Link</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => void handleDeleteGuide(guide.id)}
+                              className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                              aria-label={`Delete ${guide.title}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
+                            </button>
+                          </div>
                         </div>
                       </article>
                     );

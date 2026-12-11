@@ -520,6 +520,20 @@
         };
       }
 
+      var MONTH_NAMES = [
+        'January', 'February', 'March', 'April', 'May', 'June',
+        'July', 'August', 'September', 'October', 'November', 'December'
+      ];
+
+      function formatDateDDMonthYYYY(input) {
+        if (!input) return '';
+        var d = new Date(input);
+        if (isNaN(d.getTime())) return '';
+        var day = d.getDate();
+        var dd = day < 10 ? '0' + day : String(day);
+        return dd + ' ' + MONTH_NAMES[d.getMonth()] + ' ' + d.getFullYear();
+      }
+
       function fetchAllGuides(onComplete) {
         publicGuidesGrid.innerHTML = '<div class="glass-panel" style="grid-column:1/-1;"><p style="color:var(--text-muted);">Loading guides from Google Sheets...</p></div>';
         google.script.run
@@ -725,7 +739,7 @@
         filtered.forEach(function (guide) {
           var card = document.createElement('article');
           card.className = 'guide-card';
-          var d = guide.createdAt ? new Date(guide.createdAt).toLocaleDateString() : '';
+          var d = formatDateDDMonthYYYY(guide.createdAt);
           card.innerHTML = '<div><p style="font-size:0.78rem;margin-bottom:6px;">' + d + ' · ' + (guide.steps ? guide.steps.length : 0) + ' steps</p><h3></h3></div>';
           card.querySelector('h3').textContent = guide.title || 'Untitled Guide';
           var btn = document.createElement('button');
@@ -740,7 +754,7 @@
         publicListView.style.display = 'none';
         publicReaderView.style.display = 'block';
         readerTitle.textContent = guide.title || 'Untitled Guide';
-        readerMeta.textContent = 'Published ' + (guide.createdAt ? new Date(guide.createdAt).toLocaleDateString() : '');
+        readerMeta.textContent = 'Published ' + formatDateDDMonthYYYY(guide.createdAt);
         readerSteps.innerHTML = '';
         (guide.steps || []).forEach(function (step, idx) {
           var wrap = document.createElement('section');
@@ -786,7 +800,7 @@
         guidesCache.forEach(function (guide) {
           var card = document.createElement('article');
           card.className = 'guide-card';
-          var d = guide.createdAt ? new Date(guide.createdAt).toLocaleDateString() : '';
+          var d = formatDateDDMonthYYYY(guide.createdAt);
           card.innerHTML = '<div><p style="font-size:0.78rem;margin-bottom:6px;">' + d + ' · ' + (guide.steps ? guide.steps.length : 0) + ' steps</p><h3></h3></div>';
           card.querySelector('h3').textContent = guide.title || 'Untitled Guide';
 
