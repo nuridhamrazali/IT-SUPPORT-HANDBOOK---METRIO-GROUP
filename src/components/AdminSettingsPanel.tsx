@@ -14,6 +14,7 @@ import {
   adminResetPassword,
   autoCreateAndSyncDatabase,
   changeOwnPassword,
+  checkLogin,
   createEditorAccount,
   DatabaseSyncStatus,
   deleteEditorAccount,
@@ -21,9 +22,12 @@ import {
   getSyncEndpointUrl,
   hasAppsScriptRuntime,
   hasEnvSyncEndpoint,
+  isMemoryPreviewToken,
   listUsers,
   setRuntimeSyncEndpointUrl,
+  testSyncConnection,
   UserRole,
+  validateAppsScriptExecUrl,
 } from '../services/appsScriptClient';
 
 interface AdminSettingsPanelProps {
@@ -32,6 +36,7 @@ interface AdminSettingsPanelProps {
   token: string;
   onBackToGuides: () => void;
   onGuidesSynced: () => Promise<void>;
+  onSessionUpgraded: (session: {username: string; role: UserRole; token: string}) => void;
 }
 
 export function AdminSettingsPanel({
@@ -40,6 +45,7 @@ export function AdminSettingsPanel({
   token,
   onBackToGuides,
   onGuidesSynced,
+  onSessionUpgraded,
 }: AdminSettingsPanelProps) {
   const isAdminRole = role === 'admin';
 
@@ -52,6 +58,9 @@ export function AdminSettingsPanel({
 
   // Google Sheet Auto-Create & Sync (Admin only)
   const [endpointInput, setEndpointInput] = useState(() => getSyncEndpointUrl());
+  const [sheetAuthUser, setSheetAuthUser] = useState(username);
+  const [sheetAuthPass, setSheetAuthPass] = useState('');
+  const [testingConn, setTestingConn] = useState(false);
   const [syncingDb, setSyncingDb] = useState(false);
   const [syncStatus, setSyncStatus] = useState<DatabaseSyncStatus | null>(null);
   const [syncFeedback, setSyncFeedback] = useState<{type: 'ok' | 'err'; text: string} | null>(
@@ -73,19 +82,23 @@ export function AdminSettingsPanel({
   const [resetPassValue, setResetPassValue] = useState('');
   const [busyUser, setBusyUser] = useState<string | null>(null);
 
-  const loadUsers = useCallback(async () => {
-    if (!isAdminRole || !token) return;
-    setUsersLoading(true);
-    setUsersError('');
-    try {
-      const list = await listUsers(token);
-      setUsers(list);
-    } catch (err) {
-      setUsersError(err instanceof Error ? err.message : 'Unable to load accounts.');
-    } finally {
-      setUsersLoading(false);
-    }
-  }, [isAdminRole, token]);
+  const loadUsers = useCallback(
+    async (overrideToken?: string) => {
+      const activeToken = overrideToken || token;
+      if (!isAdminRole || !activeToken) return;
+      setUsersLoading(true);
+      setUsersError('');
+      try {
+        const list = await listUsers(activeToken);
+        setUsers(list);
+      } catch (err) {
+        setUsersError(err instanceof Error ? err.message : 'Unable to load accounts.');
+      } finally {
+        setUsersLoading(false);
+      }
+    },
+    [isAdminRole, token],
+  );
 
   useEffect(() => {
     if (isAdminRole) {
@@ -123,26 +136,101 @@ export function AdminSettingsPanel({
     }
   }
 
+  async function handleTestConnection() {
+    setSyncFeedback(null);
+    const trimmed = endpointInput.trim();
+    const urlError = validateAppsScriptExecUrl(trimmed);
+    if (urlError) {
+      setSyncFeedback({type: 'err', text: urlError});
+      return;
+    }
+    setTestingConn(true);
+    try {
+      await testSyncConnection(trimmed);
+      setRuntimeSyncEndpointUrl(trimmed);
+      setSyncFeedback({
+        type: 'ok',
+        text: 'Connected to Apps Script Web App. Enter your Sheet Admin password below and click Auto-Create & Sync Google Sheet.',
+      });
+    } catch (err) {
+      setSyncFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Connection test failed.',
+      });
+    } finally {
+      setTestingConn(false);
+    }
+  }
+
   async function handleConnectAndSyncDb() {
     setSyncFeedback(null);
+    let activeToken = token;
+
     if (!hasAppsScriptRuntime()) {
       const trimmed = endpointInput.trim();
-      if (!trimmed || !trimmed.startsWith('https://script.google.com/')) {
+      const urlError = validateAppsScriptExecUrl(trimmed);
+      if (urlError) {
+        setSyncFeedback({type: 'err', text: urlError});
+        return;
+      }
+
+      setSyncingDb(true);
+      try {
+        await testSyncConnection(trimmed);
+        setRuntimeSyncEndpointUrl(trimmed);
+
+        if (isMemoryPreviewToken(activeToken)) {
+          const authUserTrimmed = sheetAuthUser.trim();
+          if (!authUserTrimmed || !sheetAuthPass) {
+            setSyncingDb(false);
+            setSyncFeedback({
+              type: 'err',
+              text: 'Enter your Google Sheet Admin password below (default: admin123 on a new Sheet) to authorize sync.',
+            });
+            return;
+          }
+          const loginRes = await checkLogin(authUserTrimmed, sheetAuthPass);
+          if (!loginRes.valid || !loginRes.token) {
+            setSyncingDb(false);
+            setSyncFeedback({
+              type: 'err',
+              text: 'Sheet Admin username or password did not match the Credentials tab.',
+            });
+            return;
+          }
+          if (loginRes.role !== 'admin') {
+            setSyncingDb(false);
+            setSyncFeedback({
+              type: 'err',
+              text: 'This account has Editor permission. Admin permission is required to sync or create the database.',
+            });
+            return;
+          }
+          activeToken = loginRes.token;
+          setSheetAuthPass('');
+          onSessionUpgraded({
+            username: loginRes.username || authUserTrimmed,
+            role: 'admin',
+            token: activeToken,
+          });
+        }
+      } catch (err) {
+        setSyncingDb(false);
         setSyncFeedback({
           type: 'err',
-          text: 'Paste a valid Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec).',
+          text: err instanceof Error ? err.message : 'Failed to connect to Apps Script Web App.',
         });
         return;
       }
-      setRuntimeSyncEndpointUrl(trimmed);
+    } else {
+      setSyncingDb(true);
     }
 
-    setSyncingDb(true);
     try {
-      const status = await autoCreateAndSyncDatabase(token);
+      const status = await autoCreateAndSyncDatabase(activeToken);
       setSyncStatus(status);
       await onGuidesSynced();
-      await loadUsers();
+      await loadUsers(activeToken);
       setSyncFeedback({
         type: 'ok',
         text: status.createdNewSheet
@@ -362,34 +450,86 @@ export function AdminSettingsPanel({
             </p>
 
             {!hasAppsScriptRuntime() && (
-              <div className="mb-4">
-                <label
-                  htmlFor="apps-script-exec-url"
-                  className="block text-xs font-semibold mb-1.5"
-                  style={{color: 'var(--text-main)'}}
-                >
-                  Apps Script Web App URL (/exec)
-                </label>
-                <input
-                  id="apps-script-exec-url"
-                  type="url"
-                  value={endpointInput}
-                  onChange={(e) => setEndpointInput(e.target.value)}
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  className="input-field w-full px-3.5 py-2.5 text-xs font-mono-code"
-                />
-                <p className="text-xs mt-1.5" style={{color: 'var(--text-muted)'}}>
-                  {hasEnvSyncEndpoint()
-                    ? 'Configured via VITE_APPS_SCRIPT_URL environment variable.'
-                    : 'Set VITE_APPS_SCRIPT_URL in Vercel Environment Variables so public visitors auto-sync.'}
-                </p>
+              <div className="space-y-3 mb-4">
+                <div>
+                  <label
+                    htmlFor="apps-script-exec-url"
+                    className="block text-xs font-semibold mb-1.5"
+                    style={{color: 'var(--text-main)'}}
+                  >
+                    Apps Script Web App URL (/exec)
+                  </label>
+                  <input
+                    id="apps-script-exec-url"
+                    type="url"
+                    value={endpointInput}
+                    onChange={(e) => setEndpointInput(e.target.value)}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="input-field w-full px-3.5 py-2.5 text-xs font-mono-code"
+                  />
+                  <p className="text-xs mt-1.5" style={{color: 'var(--text-muted)'}}>
+                    {hasEnvSyncEndpoint()
+                      ? 'Configured via VITE_APPS_SCRIPT_URL environment variable.'
+                      : 'Deploy Code.gs as Web App (Execute as: Me, Who has access: Anyone). Set VITE_APPS_SCRIPT_URL in Vercel for automatic public sync.'}
+                  </p>
+                </div>
+
+                {isMemoryPreviewToken(token) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label
+                        htmlFor="sheet-auth-user"
+                        className="block text-xs font-semibold mb-1.5"
+                        style={{color: 'var(--text-main)'}}
+                      >
+                        Sheet Admin Username
+                      </label>
+                      <input
+                        id="sheet-auth-user"
+                        type="text"
+                        value={sheetAuthUser}
+                        onChange={(e) => setSheetAuthUser(e.target.value)}
+                        placeholder="admin"
+                        className="input-field w-full px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="sheet-auth-pass"
+                        className="block text-xs font-semibold mb-1.5"
+                        style={{color: 'var(--text-main)'}}
+                      >
+                        Sheet Admin Password
+                      </label>
+                      <input
+                        id="sheet-auth-pass"
+                        type="password"
+                        value={sheetAuthPass}
+                        onChange={(e) => setSheetAuthPass(e.target.value)}
+                        placeholder="Default: admin123"
+                        className="input-field w-full px-3 py-2 text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
             <div className="flex flex-wrap items-center gap-3">
+              {!hasAppsScriptRuntime() && (
+                <button
+                  type="button"
+                  disabled={testingConn || syncingDb}
+                  onClick={() => void handleTestConnection()}
+                  className="btn-secondary px-4 py-2.5 text-sm font-medium whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  {testingConn ? 'Testing...' : 'Test Connection'}
+                </button>
+              )}
+
               <button
                 type="button"
-                disabled={syncingDb}
+                disabled={syncingDb || testingConn}
                 onClick={() => void handleConnectAndSyncDb()}
                 className="btn-primary px-4 py-2.5 text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap cursor-pointer disabled:opacity-50"
               >

@@ -935,6 +935,7 @@ export default function App() {
               token={authUser.token}
               onBackToGuides={() => setAdminView('guides')}
               onGuidesSynced={refreshGuides}
+              onSessionUpgraded={(session) => setAuthUser(session)}
             />
           ) : (
             <>
@@ -1611,12 +1612,6 @@ export default function App() {
               >
                 {loginLoading ? 'Checking Credentials...' : 'Sign In'}
               </button>
-
-              <p className="text-xs text-center pt-1" style={{color: 'var(--text-muted)'}}>
-                {isAppsScriptHosted()
-                  ? 'Credentials validated against Google Sheets Credentials tab.'
-                  : 'Preview credentials: admin / admin123 (Google Sheets in Apps Script)'}
-              </p>
             </div>
           </form>
         </div>

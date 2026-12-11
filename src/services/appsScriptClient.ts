@@ -83,6 +83,27 @@ export function setRuntimeSyncEndpointUrl(url: string): void {
   runtimeEndpointUrl = url.trim();
 }
 
+export function isMemoryPreviewToken(token: string): boolean {
+  return token.startsWith('mem-');
+}
+
+export function validateAppsScriptExecUrl(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return 'Paste your deployed Google Apps Script Web App URL (/exec).';
+  }
+  if (!trimmed.startsWith('https://script.google.com/')) {
+    return 'URL must start with https://script.google.com/...';
+  }
+  if (/\/dev(?:$|\?)/i.test(trimmed)) {
+    return 'Do not use a /dev test URL. Copy the production /exec URL from Deploy → Manage deployments.';
+  }
+  if (!/\/exec(?:$|\?)/i.test(trimmed)) {
+    return 'URL should end with /exec (copied from Deploy → Web app).';
+  }
+  return null;
+}
+
 export function isAppsScriptHosted(): boolean {
   return hasAppsScriptRuntime() || Boolean(runtimeEndpointUrl);
 }
@@ -170,24 +191,80 @@ function parseGuideRows(rows: SheetGuideRow[]): SavedGuide[] {
   });
 }
 
+async function parseAppsScriptResponse<T>(response: Response): Promise<T> {
+  const rawText = await response.text();
+  if (!response.ok) {
+    throw new Error(`Apps Script HTTP error (${response.status}).`);
+  }
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('<')) {
+    if (trimmed.toLowerCase().includes('accounts.google.com') || trimmed.toLowerCase().includes('sign in')) {
+      throw new Error(
+        'Google requested sign-in instead of JSON. In Apps Script Deploy → Manage deployments, set "Who has access" to "Anyone".',
+      );
+    }
+    throw new Error(
+      'Apps Script returned HTML instead of JSON. Make sure you pasted the latest Code.gs and created a New version deployment (and ran setupOnce() in Apps Script to authorize permissions).',
+    );
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    throw new Error('Unexpected non-JSON response from Apps Script. Re-deploy Code.gs as a New version.');
+  }
+}
+
+function formatRemoteNetworkError(err: unknown): Error {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+    return new Error(
+      'Blocked or unreachable from browser (CORS/network). Verify your Apps Script Web App is deployed with "Execute as: Me" and "Who has access: Anyone" (not "Only myself" or "Anyone within organization"), and uses the /exec URL.',
+    );
+  }
+  return err instanceof Error ? err : new Error(msg);
+}
+
+export async function testSyncConnection(url: string): Promise<{ok: boolean; service?: string}> {
+  const errMsg = validateAppsScriptExecUrl(url);
+  if (errMsg) {
+    throw new Error(errMsg);
+  }
+  const cleanUrl = url.trim();
+  const sep = cleanUrl.includes('?') ? '&' : '?';
+  try {
+    const response = await fetch(`${cleanUrl}${sep}action=health`, {redirect: 'follow'});
+    const json = await parseAppsScriptResponse<{ok: boolean; service?: string; error?: string}>(
+      response,
+    );
+    if (!json.ok) {
+      throw new Error(json.error || 'Apps Script health check failed.');
+    }
+    return json;
+  } catch (err) {
+    throw formatRemoteNetworkError(err);
+  }
+}
+
 async function callRemotePost<T>(action: string, payload: Record<string, unknown>): Promise<T> {
   if (!runtimeEndpointUrl) {
     throw new Error('Apps Script Web App URL is not configured.');
   }
-  const response = await fetch(runtimeEndpointUrl, {
-    method: 'POST',
-    // Use text/plain to keep CORS a simple request (Apps Script does not serve OPTIONS preflight)
-    headers: {'Content-Type': 'text/plain;charset=utf-8'},
-    body: JSON.stringify({action, ...payload}),
-  });
-  if (!response.ok) {
-    throw new Error(`Apps Script HTTP error (${response.status})`);
+  try {
+    const response = await fetch(runtimeEndpointUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      // Use text/plain to keep CORS a simple request (Apps Script does not serve OPTIONS preflight)
+      headers: {'Content-Type': 'text/plain;charset=utf-8'},
+      body: JSON.stringify({action, ...payload}),
+    });
+    const json = await parseAppsScriptResponse<{ok: boolean; data?: T; error?: string}>(response);
+    if (!json.ok) {
+      throw new Error(json.error || 'Apps Script request failed.');
+    }
+    return json.data as T;
+  } catch (err) {
+    throw formatRemoteNetworkError(err);
   }
-  const json = (await response.json()) as {ok: boolean; data?: T; error?: string};
-  if (!json.ok) {
-    throw new Error(json.error || 'Apps Script request failed.');
-  }
-  return json.data as T;
 }
 
 async function callRemoteGetGuides(): Promise<SheetGuideRow[]> {
@@ -195,15 +272,20 @@ async function callRemoteGetGuides(): Promise<SheetGuideRow[]> {
     throw new Error('Apps Script Web App URL is not configured.');
   }
   const sep = runtimeEndpointUrl.includes('?') ? '&' : '?';
-  const response = await fetch(`${runtimeEndpointUrl}${sep}action=guides`);
-  if (!response.ok) {
-    throw new Error(`Apps Script HTTP error (${response.status})`);
+  try {
+    const response = await fetch(`${runtimeEndpointUrl}${sep}action=guides`, {redirect: 'follow'});
+    const json = await parseAppsScriptResponse<{
+      ok: boolean;
+      guides?: SheetGuideRow[];
+      error?: string;
+    }>(response);
+    if (!json.ok) {
+      throw new Error(json.error || 'Failed to read guides from Google Sheets.');
+    }
+    return json.guides || [];
+  } catch (err) {
+    throw formatRemoteNetworkError(err);
   }
-  const json = (await response.json()) as {ok: boolean; guides?: SheetGuideRow[]; error?: string};
-  if (!json.ok) {
-    throw new Error(json.error || 'Failed to read guides from Google Sheets.');
-  }
-  return json.guides || [];
 }
 
 function requireMemorySession(token: string): {username: string; role: UserRole} {

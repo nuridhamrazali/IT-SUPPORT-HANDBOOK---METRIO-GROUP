@@ -40,7 +40,23 @@ var CREDENTIALS_TAB = 'Credentials';
 var GUIDES_TAB = 'Guides';
 var PROP_SHEET_ID = 'AUTO_SPREADSHEET_ID';
 var PROP_FOLDER_ID = 'AUTO_DRIVE_FOLDER_ID';
+var PROP_SESSION_SECRET = 'AUTO_SESSION_SECRET';
 var SESSION_TTL_SECONDS = 21600; // 6 hours
+
+/**
+ * Optional helper: Select "setupOnce" in the Apps Script toolbar and click Run
+ * to authorize Spreadsheet/Drive access and auto-create the database immediately.
+ */
+function setupOnce() {
+  var db = ensureDatabase_();
+  var folder = ensureDriveFolder_();
+  Logger.log('Google Sheet DB URL: ' + db.spreadsheet.getUrl());
+  Logger.log('Google Drive Screenshots Folder URL: ' + folder.getUrl());
+  return {
+    spreadsheetUrl: db.spreadsheet.getUrl(),
+    folderUrl: folder.getUrl()
+  };
+}
 
 /**
  * Web App HTTP GET entry point:
@@ -134,114 +150,126 @@ function jsonOut_(payload) {
  * and Drive screenshot folder exist. Auto-creates anything missing!
  */
 function ensureDatabase_() {
-  var props = PropertiesService.getScriptProperties();
-  var ss = null;
-  var createdNewSheet = false;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var ss = null;
+    var createdNewSheet = false;
 
-  if (SPREADSHEET_ID) {
-    ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  } else {
-    var savedId = props.getProperty(PROP_SHEET_ID);
-    if (savedId) {
-      try {
-        ss = SpreadsheetApp.openById(savedId);
-      } catch (ignore) {
-        ss = null;
-      }
-    }
-    if (!ss) {
-      try {
-        ss = SpreadsheetApp.getActiveSpreadsheet();
-      } catch (ignore2) {
-        ss = null;
-      }
-    }
-    if (!ss) {
-      ss = SpreadsheetApp.create('Metrio Group Knowledge Base DB');
-      createdNewSheet = true;
-    }
-    props.setProperty(PROP_SHEET_ID, ss.getId());
-  }
-
-  // Ensure Credentials tab
-  var credSheet = ss.getSheetByName(CREDENTIALS_TAB);
-  if (!credSheet) {
-    var defaultSheet = ss.getSheetByName('Sheet1');
-    if (createdNewSheet && defaultSheet && defaultSheet.getLastRow() === 0) {
-      defaultSheet.setName(CREDENTIALS_TAB);
-      credSheet = defaultSheet;
+    if (SPREADSHEET_ID) {
+      ss = SpreadsheetApp.openById(SPREADSHEET_ID);
     } else {
-      credSheet = ss.insertSheet(CREDENTIALS_TAB);
+      var savedId = props.getProperty(PROP_SHEET_ID);
+      if (savedId) {
+        try {
+          ss = SpreadsheetApp.openById(savedId);
+        } catch (ignore) {
+          ss = null;
+        }
+      }
+      if (!ss) {
+        try {
+          ss = SpreadsheetApp.getActiveSpreadsheet();
+        } catch (ignore2) {
+          ss = null;
+        }
+      }
+      if (!ss) {
+        ss = SpreadsheetApp.create('Metrio Group Knowledge Base DB');
+        createdNewSheet = true;
+      }
+      props.setProperty(PROP_SHEET_ID, ss.getId());
     }
-  }
 
-  if (credSheet.getLastRow() === 0) {
-    credSheet.appendRow(['Username', 'Password', 'Role', 'CreatedAt', 'CreatedBy']);
-    credSheet.setFrozenRows(1);
-    credSheet.getRange(1, 1, 1, 5).setFontWeight('bold');
-  } else {
-    var credHeaders = credSheet.getRange(1, 1, 1, Math.max(5, credSheet.getLastColumn())).getValues()[0];
-    if (String(credHeaders[2] || '').trim() !== 'Role') {
-      credSheet.getRange(1, 1, 1, 5).setValues([['Username', 'Password', 'Role', 'CreatedAt', 'CreatedBy']]);
+    // Ensure Credentials tab
+    var credSheet = ss.getSheetByName(CREDENTIALS_TAB);
+    if (!credSheet) {
+      var defaultSheet = ss.getSheetByName('Sheet1');
+      if (createdNewSheet && defaultSheet && defaultSheet.getLastRow() === 0) {
+        defaultSheet.setName(CREDENTIALS_TAB);
+        credSheet = defaultSheet;
+      } else {
+        credSheet = ss.insertSheet(CREDENTIALS_TAB);
+      }
+    }
+
+    if (credSheet.getLastRow() === 0) {
+      credSheet.appendRow(['Username', 'Password', 'Role', 'CreatedAt', 'CreatedBy']);
       credSheet.setFrozenRows(1);
       credSheet.getRange(1, 1, 1, 5).setFontWeight('bold');
+    } else {
+      var credHeaders = credSheet.getRange(1, 1, 1, Math.max(5, credSheet.getLastColumn())).getValues()[0];
+      if (String(credHeaders[2] || '').trim() !== 'Role') {
+        credSheet.getRange(1, 1, 1, 5).setValues([['Username', 'Password', 'Role', 'CreatedAt', 'CreatedBy']]);
+        credSheet.setFrozenRows(1);
+        credSheet.getRange(1, 1, 1, 5).setFontWeight('bold');
+      }
     }
-  }
 
-  // Seed default admin account if no accounts exist below header row
-  if (credSheet.getLastRow() <= 1) {
-    var initialHash = hashPassword_('admin123');
-    credSheet.appendRow(['admin', initialHash, 'admin', new Date().toISOString(), 'system']);
-  }
-
-  // Ensure Guides tab
-  var guidesSheet = ss.getSheetByName(GUIDES_TAB);
-  if (!guidesSheet) {
-    guidesSheet = ss.insertSheet(GUIDES_TAB);
-  }
-  if (guidesSheet.getLastRow() === 0) {
-    guidesSheet.appendRow(['ID', 'Title', 'JSON_Data', 'Date', 'UpdatedBy']);
-    guidesSheet.setFrozenRows(1);
-    guidesSheet.getRange(1, 1, 1, 5).setFontWeight('bold');
-  } else {
-    var guideHeaders = guidesSheet.getRange(1, 1, 1, Math.max(5, guidesSheet.getLastColumn())).getValues()[0];
-    if (!String(guideHeaders[4] || '').trim()) {
-      guidesSheet.getRange(1, 5).setValue('UpdatedBy').setFontWeight('bold');
+    // Seed default admin account if no accounts exist below header row
+    if (credSheet.getLastRow() <= 1) {
+      var initialHash = hashPassword_('admin123');
+      credSheet.appendRow(['admin', initialHash, 'admin', new Date().toISOString(), 'system']);
     }
-  }
 
-  return {
-    spreadsheet: ss,
-    credSheet: credSheet,
-    guidesSheet: guidesSheet,
-    createdNewSheet: createdNewSheet
-  };
+    // Ensure Guides tab
+    var guidesSheet = ss.getSheetByName(GUIDES_TAB);
+    if (!guidesSheet) {
+      guidesSheet = ss.insertSheet(GUIDES_TAB);
+    }
+    if (guidesSheet.getLastRow() === 0) {
+      guidesSheet.appendRow(['ID', 'Title', 'JSON_Data', 'Date', 'UpdatedBy']);
+      guidesSheet.setFrozenRows(1);
+      guidesSheet.getRange(1, 1, 1, 5).setFontWeight('bold');
+    } else {
+      var guideHeaders = guidesSheet.getRange(1, 1, 1, Math.max(5, guidesSheet.getLastColumn())).getValues()[0];
+      if (!String(guideHeaders[4] || '').trim()) {
+        guidesSheet.getRange(1, 5).setValue('UpdatedBy').setFontWeight('bold');
+      }
+    }
+
+    return {
+      spreadsheet: ss,
+      credSheet: credSheet,
+      guidesSheet: guidesSheet,
+      createdNewSheet: createdNewSheet
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function ensureDriveFolder_() {
-  var props = PropertiesService.getScriptProperties();
-  var folder = null;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var folder = null;
 
-  if (DRIVE_FOLDER_ID && DRIVE_FOLDER_ID !== 'PASTE_YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE') {
-    folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
-    return folder;
-  }
-
-  var savedFolderId = props.getProperty(PROP_FOLDER_ID);
-  if (savedFolderId) {
-    try {
-      folder = DriveApp.getFolderById(savedFolderId);
-      if (!folder.isTrashed()) {
-        return folder;
-      }
-    } catch (ignore) {
-      folder = null;
+    if (DRIVE_FOLDER_ID && DRIVE_FOLDER_ID !== 'PASTE_YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE') {
+      folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+      return folder;
     }
-  }
 
-  folder = DriveApp.createFolder('Metrio Group Guide Screenshots');
-  props.setProperty(PROP_FOLDER_ID, folder.getId());
-  return folder;
+    var savedFolderId = props.getProperty(PROP_FOLDER_ID);
+    if (savedFolderId) {
+      try {
+        folder = DriveApp.getFolderById(savedFolderId);
+        if (!folder.isTrashed()) {
+          return folder;
+        }
+      } catch (ignore) {
+        folder = null;
+      }
+    }
+
+    folder = DriveApp.createFolder('Metrio Group Guide Screenshots');
+    props.setProperty(PROP_FOLDER_ID, folder.getId());
+    return folder;
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**
@@ -297,13 +325,41 @@ function safeEqual_(a, b) {
 }
 
 /**
- * Session token management
+ * Stateless HMAC-SHA256 session token management with revocation support
  */
+function getSessionSecret_() {
+  var props = PropertiesService.getScriptProperties();
+  var secret = props.getProperty(PROP_SESSION_SECRET);
+  if (!secret) {
+    secret = Utilities.getUuid() + '-' + Utilities.getUuid();
+    props.setProperty(PROP_SESSION_SECRET, secret);
+  }
+  return secret;
+}
+
+function signHmacHex_(payloadStr) {
+  var raw = Utilities.computeHmacSha256Signature(payloadStr, getSessionSecret_());
+  var hex = '';
+  for (var i = 0; i < raw.length; i++) {
+    var b = raw[i];
+    if (b < 0) b += 256;
+    var s = b.toString(16);
+    if (s.length === 1) s = '0' + s;
+    hex += s;
+  }
+  return hex;
+}
+
 function createSession_(username, role) {
-  var token = Utilities.getUuid() + '-' + sha256Hex_(username + ':' + new Date().getTime() + ':' + Utilities.getUuid()).substring(0, 24);
-  var cache = CacheService.getScriptCache();
-  cache.put('sess:' + token, JSON.stringify({ username: username, role: role }), SESSION_TTL_SECONDS);
-  return token;
+  var payload = {
+    u: username,
+    r: role,
+    exp: new Date().getTime() + (SESSION_TTL_SECONDS * 1000),
+    jti: Utilities.getUuid()
+  };
+  var payloadB64 = Utilities.base64EncodeWebSafe(JSON.stringify(payload));
+  var sig = signHmacHex_(payloadB64);
+  return 'v1.' + payloadB64 + '.' + sig;
 }
 
 function requireAuth_(token) {
@@ -311,15 +367,25 @@ function requireAuth_(token) {
   if (!cleanToken) {
     throw new Error('Authentication required. Please sign in.');
   }
-  var cache = CacheService.getScriptCache();
-  var raw = cache.get('sess:' + cleanToken);
-  if (!raw) {
+  var parts = cleanToken.split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') {
     throw new Error('Session expired or invalid. Please sign in again.');
   }
-  var session = JSON.parse(raw);
-  // Slide expiration window
-  cache.put('sess:' + cleanToken, raw, SESSION_TTL_SECONDS);
-  return session;
+  var payloadB64 = parts[1];
+  var sig = parts[2];
+  var expectedSig = signHmacHex_(payloadB64);
+  if (!safeEqual_(sig, expectedSig)) {
+    throw new Error('Invalid session signature. Please sign in again.');
+  }
+  var jsonStr = Utilities.newBlob(Utilities.base64DecodeWebSafe(payloadB64)).getDataAsString('UTF-8');
+  var payload = JSON.parse(jsonStr);
+  if (!payload || !payload.u || new Date().getTime() > Number(payload.exp || 0)) {
+    throw new Error('Session expired. Please sign in again.');
+  }
+  if (payload.jti && CacheService.getScriptCache().get('revoked:' + payload.jti)) {
+    throw new Error('Session has been signed out. Please sign in again.');
+  }
+  return { username: String(payload.u), role: String(payload.r || 'editor'), jti: String(payload.jti || '') };
 }
 
 function requireAdmin_(token) {
@@ -331,9 +397,13 @@ function requireAdmin_(token) {
 }
 
 function logoutSession(token) {
-  var cleanToken = String(token || '').trim();
-  if (cleanToken) {
-    CacheService.getScriptCache().remove('sess:' + cleanToken);
+  try {
+    var session = requireAuth_(token);
+    if (session.jti) {
+      CacheService.getScriptCache().put('revoked:' + session.jti, '1', SESSION_TTL_SECONDS);
+    }
+  } catch (ignore) {
+    // Already expired or invalid
   }
   return { success: true };
 }
