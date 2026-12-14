@@ -1,4 +1,9 @@
-import {getIndexHtmlSource, GuideStep, SavedGuide} from '../utils/appsScriptTemplates';
+import {
+  getIndexHtmlSource,
+  GuideStep,
+  normalizeGuideStep,
+  SavedGuide,
+} from '../utils/appsScriptTemplates';
 
 export type UserRole = 'admin' | 'editor';
 
@@ -247,7 +252,7 @@ function parseGuideRows(rows: SheetGuideRow[]): SavedGuide[] {
     try {
       const rawSteps = JSON.parse(row.jsonData || '[]');
       if (Array.isArray(rawSteps)) {
-        parsedSteps = rawSteps;
+        parsedSteps = rawSteps.map((s, idx) => normalizeGuideStep(s as GuideStep, idx));
       }
     } catch {
       parsedSteps = [];

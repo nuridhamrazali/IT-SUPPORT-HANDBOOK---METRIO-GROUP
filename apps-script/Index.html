@@ -498,6 +498,45 @@
       var steps = [];
       var activeDrag = null;
 
+      function normalizeStepImages(step) {
+        if (Array.isArray(step.images)) {
+          return step.images
+            .filter(function (img) { return Boolean(img && img.imageSrc); })
+            .map(function (img, idx) {
+              return {
+                id: img.id || (step.id + '-img-' + idx),
+                imageSrc: img.imageSrc,
+                imageName: img.imageName || ('screenshot-' + (idx + 1) + '.png'),
+                arrows: Array.isArray(img.arrows) ? img.arrows : [],
+                markers: Array.isArray(img.markers) ? img.markers : [],
+                shapes: Array.isArray(img.shapes) ? img.shapes : []
+              };
+            });
+        }
+        if (step.imageSrc) {
+          return [{
+            id: step.id + '-img-0',
+            imageSrc: step.imageSrc,
+            imageName: step.imageName || 'screenshot.png',
+            arrows: Array.isArray(step.arrows) ? step.arrows : [],
+            markers: Array.isArray(step.markers) ? step.markers : [],
+            shapes: Array.isArray(step.shapes) ? step.shapes : []
+          }];
+        }
+        return [];
+      }
+
+      function syncStepPrimaryImage(step) {
+        step.images = normalizeStepImages(step);
+        var primary = step.images[0] || null;
+        step.imageSrc = primary ? primary.imageSrc : '';
+        step.imageName = primary ? primary.imageName : '';
+        step.arrows = primary ? primary.arrows : [];
+        step.markers = primary ? primary.markers : [];
+        step.shapes = primary ? primary.shapes : [];
+        return step;
+      }
+
       function parseGuideRow(row) {
         var parsedSteps = [];
         try {
@@ -510,12 +549,7 @@
           title: row.title || 'Untitled Guide',
           createdAt: row.date || new Date().toISOString(),
           steps: Array.isArray(parsedSteps)
-            ? parsedSteps.map(function (s) {
-                s.arrows = s.arrows || [];
-                s.markers = s.markers || [];
-                s.shapes = s.shapes || [];
-                return s;
-              })
+            ? parsedSteps.map(function (s) { return syncStepPrimaryImage(s); })
             : []
         };
       }
@@ -636,8 +670,8 @@
         ctx.restore();
       }
 
-      function paintCanvas(canvas, stage, step, draftArrow, draftShape) {
-        if (!canvas || !stage || !step.imageSrc) return;
+      function paintCanvas(canvas, stage, imgObj, draftArrow, draftShape) {
+        if (!canvas || !stage || !imgObj || !imgObj.imageSrc) return;
         var rect = stage.getBoundingClientRect();
         var w = Math.max(1, Math.round(rect.width)), h = Math.max(1, Math.round(rect.height));
         var dpr = window.devicePixelRatio || 1;
@@ -646,11 +680,11 @@
         if (!ctx) return;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, w, h);
-        (step.shapes || []).forEach(function (s) { drawShape(ctx, w, h, s); });
+        (imgObj.shapes || []).forEach(function (s) { drawShape(ctx, w, h, s); });
         if (draftShape) drawShape(ctx, w, h, draftShape);
-        (step.arrows || []).forEach(function (a) { drawArrow(ctx, w, h, a); });
+        (imgObj.arrows || []).forEach(function (a) { drawArrow(ctx, w, h, a); });
         if (draftArrow) drawArrow(ctx, w, h, draftArrow);
-        (step.markers || []).forEach(function (m) { drawMarker(ctx, w, h, m); });
+        (imgObj.markers || []).forEach(function (m) { drawMarker(ctx, w, h, m); });
       }
 
       function getNormalizedPoint(stage, evt) {
@@ -666,7 +700,7 @@
         var cur = getNormalizedPoint(activeDrag.stage, evt);
         var color = activeDrag.step.color || getDefaultRed();
         if (activeDrag.kind === 'arrow') {
-          paintCanvas(activeDrag.canvas, activeDrag.stage, activeDrag.step, {
+          paintCanvas(activeDrag.canvas, activeDrag.stage, activeDrag.imgObj, {
             x1: activeDrag.startPt.x,
             y1: activeDrag.startPt.y,
             x2: cur.x,
@@ -674,7 +708,7 @@
             color: color
           }, null);
         } else {
-          paintCanvas(activeDrag.canvas, activeDrag.stage, activeDrag.step, null, {
+          paintCanvas(activeDrag.canvas, activeDrag.stage, activeDrag.imgObj, null, {
             type: activeDrag.kind,
             x1: activeDrag.startPt.x,
             y1: activeDrag.startPt.y,
@@ -694,7 +728,7 @@
         if (Math.hypot(endPt.x - drag.startPt.x, endPt.y - drag.startPt.y) >= 0.015) {
           annotationSeq += 1;
           if (drag.kind === 'arrow') {
-            drag.step.arrows.push({
+            drag.imgObj.arrows.push({
               x1: drag.startPt.x,
               y1: drag.startPt.y,
               x2: endPt.x,
@@ -703,8 +737,8 @@
               seq: annotationSeq
             });
           } else {
-            drag.step.shapes = drag.step.shapes || [];
-            drag.step.shapes.push({
+            drag.imgObj.shapes = drag.imgObj.shapes || [];
+            drag.imgObj.shapes.push({
               type: drag.kind,
               x1: drag.startPt.x,
               y1: drag.startPt.y,
@@ -714,8 +748,9 @@
               seq: annotationSeq
             });
           }
+          syncStepPrimaryImage(drag.step);
         }
-        paintCanvas(drag.canvas, drag.stage, drag.step, null, null);
+        paintCanvas(drag.canvas, drag.stage, drag.imgObj, null, null);
       });
 
       function renderPublicPortal() {
@@ -763,18 +798,27 @@
           k.className = 'label-kicker';
           k.textContent = step.title || 'Step ' + (idx + 1);
           wrap.appendChild(k);
-          if (step.imageSrc) {
+          var imgs = normalizeStepImages(step);
+          imgs.forEach(function (imgObj, imgIdx) {
+            if (imgs.length > 1) {
+              var cap = document.createElement('p');
+              cap.style.fontSize = '0.78rem';
+              cap.style.color = 'var(--text-muted)';
+              cap.style.marginBottom = '6px';
+              cap.textContent = 'Screenshot ' + (imgIdx + 1) + ' of ' + imgs.length;
+              wrap.appendChild(cap);
+            }
             var stage = document.createElement('div');
             stage.className = 'image-stage';
             var img = document.createElement('img');
-            img.src = step.imageSrc;
+            img.src = imgObj.imageSrc;
             var cvs = document.createElement('canvas');
             cvs.className = 'step-canvas';
-            img.addEventListener('load', function () { paintCanvas(cvs, stage, step, null, null); });
+            img.addEventListener('load', function () { paintCanvas(cvs, stage, imgObj, null, null); });
             stage.appendChild(img); stage.appendChild(cvs);
             wrap.appendChild(stage);
-            requestAnimationFrame(function () { paintCanvas(cvs, stage, step, null, null); });
-          }
+            requestAnimationFrame(function () { paintCanvas(cvs, stage, imgObj, null, null); });
+          });
           var p = document.createElement('p');
           p.style.color = 'var(--text-muted)'; p.style.whiteSpace = 'pre-wrap';
           p.textContent = step.instructions || '';
@@ -813,9 +857,9 @@
             guideTitleInput.value = guide.title || '';
             steps = JSON.parse(JSON.stringify(guide.steps || []));
             steps.forEach(function (s) {
-              s.arrows = s.arrows || [];
-              s.markers = s.markers || [];
-              s.shapes = s.shapes || [];
+              syncStepPrimaryImage(s);
+              s.activeImageIndex = 0;
+              s.drawMode = false;
             });
             stepSeq = steps.length + 1;
             showSection('editor');
@@ -909,14 +953,15 @@
           .listUsers(authToken);
       }
 
-      function undoLastStepAnnotation(step) {
-        step.arrows = step.arrows || [];
-        step.markers = step.markers || [];
-        step.shapes = step.shapes || [];
+      function undoLastStepAnnotation(imgObj, step) {
+        if (!imgObj) return;
+        imgObj.arrows = imgObj.arrows || [];
+        imgObj.markers = imgObj.markers || [];
+        imgObj.shapes = imgObj.shapes || [];
 
-        var lastArrow = step.arrows.length ? step.arrows[step.arrows.length - 1] : null;
-        var lastMarker = step.markers.length ? step.markers[step.markers.length - 1] : null;
-        var lastShape = step.shapes.length ? step.shapes[step.shapes.length - 1] : null;
+        var lastArrow = imgObj.arrows.length ? imgObj.arrows[imgObj.arrows.length - 1] : null;
+        var lastMarker = imgObj.markers.length ? imgObj.markers[imgObj.markers.length - 1] : null;
+        var lastShape = imgObj.shapes.length ? imgObj.shapes[imgObj.shapes.length - 1] : null;
 
         var candidates = [
           { kind: 'arrow', seq: lastArrow ? (lastArrow.seq || 0) : -1, has: Boolean(lastArrow) },
@@ -928,9 +973,10 @@
         candidates.sort(function (a, b) { return b.seq - a.seq; });
 
         var topKind = candidates[0].kind;
-        if (topKind === 'shape') step.shapes.pop();
-        else if (topKind === 'marker') step.markers.pop();
-        else step.arrows.pop();
+        if (topKind === 'shape') imgObj.shapes.pop();
+        else if (topKind === 'marker') imgObj.markers.pop();
+        else imgObj.arrows.pop();
+        syncStepPrimaryImage(step);
       }
 
       function renderWorkspace() {
@@ -939,10 +985,12 @@
         previewContainer.innerHTML = '';
 
         steps.forEach(function (step, index) {
-          step.arrows = step.arrows || [];
-          step.markers = step.markers || [];
-          step.shapes = step.shapes || [];
+          syncStepPrimaryImage(step);
           step.tool = step.tool || 'arrow';
+          if (typeof step.activeImageIndex !== 'number' || step.activeImageIndex >= step.images.length) {
+            step.activeImageIndex = 0;
+          }
+          var activeImg = step.images[step.activeImageIndex] || null;
 
           var block = document.createElement('div');
           block.className = 'step-editor-block';
@@ -982,118 +1030,202 @@
           block.appendChild(txtIn);
 
           var fIn = document.createElement('input');
-          fIn.type = 'file'; fIn.accept = 'image/*'; fIn.className = 'input-control step-field';
+          fIn.type = 'file'; fIn.accept = 'image/*'; fIn.multiple = true; fIn.className = 'input-control step-field';
           var uploadStatus = document.createElement('p');
           uploadStatus.style.fontSize = '0.78rem';
           uploadStatus.style.color = 'var(--accent-gold)';
           uploadStatus.style.marginBottom = '8px';
 
           fIn.addEventListener('change', function (e) {
-            var f = e.target.files && e.target.files[0];
-            if (!f) return;
-            uploadStatus.textContent = 'Uploading screenshot to Google Drive...';
-            var r = new FileReader();
-            r.onload = function (ev) {
-              google.script.run
-                .withSuccessHandler(function (driveUrl) {
-                  step.imageSrc = driveUrl;
-                  step.arrows = [];
-                  step.markers = [];
-                  step.shapes = [];
-                  uploadStatus.textContent = '';
-                  renderWorkspace();
-                })
-                .withFailureHandler(function (err) {
-                  uploadStatus.textContent = 'Drive upload failed: ' + (err && err.message ? err.message : 'Error');
-                })
-                .uploadImageToDrive(ev.target.result, f.name, authToken);
-            };
-            r.readAsDataURL(f);
+            var fileList = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
+            if (!fileList.length) return;
+            var uploadedIdx = 0;
+            function uploadNext() {
+              if (uploadedIdx >= fileList.length) {
+                uploadStatus.textContent = '';
+                syncStepPrimaryImage(step);
+                step.activeImageIndex = Math.max(0, step.images.length - 1);
+                renderWorkspace();
+                return;
+              }
+              var f = fileList[uploadedIdx];
+              uploadStatus.textContent = 'Uploading screenshot ' + (uploadedIdx + 1) + ' of ' + fileList.length + ' to Google Drive...';
+              var r = new FileReader();
+              r.onload = function (ev) {
+                google.script.run
+                  .withSuccessHandler(function (driveUrl) {
+                    step.images.push({
+                      id: 'img-' + step.id + '-' + new Date().getTime() + '-' + uploadedIdx,
+                      imageSrc: driveUrl,
+                      imageName: f.name,
+                      arrows: [],
+                      markers: [],
+                      shapes: []
+                    });
+                    uploadedIdx += 1;
+                    uploadNext();
+                  })
+                  .withFailureHandler(function (err) {
+                    uploadStatus.textContent = 'Drive upload failed: ' + (err && err.message ? err.message : 'Error');
+                  })
+                  .uploadImageToDrive(ev.target.result, f.name, authToken);
+              };
+              r.readAsDataURL(f);
+            }
+            uploadNext();
           });
           block.appendChild(fIn);
           block.appendChild(uploadStatus);
 
+          if (step.images.length > 0) {
+            var imgListWrap = document.createElement('div');
+            imgListWrap.style.borderTop = '1px solid var(--glass-border)';
+            imgListWrap.style.marginBottom = '10px';
+            step.images.forEach(function (imgObj, imgIdx) {
+              var rowEl = document.createElement('div');
+              rowEl.style.display = 'flex';
+              rowEl.style.alignItems = 'center';
+              rowEl.style.justifyContent = 'space-between';
+              rowEl.style.gap = '8px';
+              rowEl.style.padding = '7px 0';
+              rowEl.style.borderBottom = '1px solid var(--glass-border)';
+
+              var selBtn = document.createElement('button');
+              selBtn.type = 'button';
+              selBtn.className = 'btn-subtle';
+              selBtn.style.padding = '5px 10px';
+              selBtn.style.fontSize = '0.78rem';
+              if (step.activeImageIndex === imgIdx) {
+                selBtn.style.borderColor = 'var(--accent-gold)';
+                selBtn.style.color = 'var(--accent-gold)';
+              }
+              selBtn.textContent = 'Image ' + (imgIdx + 1) + (imgObj.imageName ? ' · ' + imgObj.imageName : '');
+              selBtn.addEventListener('click', function () {
+                step.activeImageIndex = imgIdx;
+                renderWorkspace();
+              });
+
+              var rmImgBtn = document.createElement('button');
+              rmImgBtn.type = 'button';
+              rmImgBtn.className = 'btn-subtle';
+              rmImgBtn.style.padding = '5px 10px';
+              rmImgBtn.style.fontSize = '0.78rem';
+              rmImgBtn.textContent = 'Remove';
+              rmImgBtn.addEventListener('click', function () {
+                step.images = step.images.filter(function (x) { return x.id !== imgObj.id; });
+                syncStepPrimaryImage(step);
+                if (step.activeImageIndex >= step.images.length) {
+                  step.activeImageIndex = Math.max(0, step.images.length - 1);
+                }
+                renderWorkspace();
+              });
+
+              rowEl.appendChild(selBtn);
+              rowEl.appendChild(rmImgBtn);
+              imgListWrap.appendChild(rowEl);
+            });
+            block.appendChild(imgListWrap);
+          }
+
           /* Draw Mode Toggle */
-          var drawRow = document.createElement('div');
-          drawRow.className = 'step-actions';
+          if (activeImg) {
+            var drawRow = document.createElement('div');
+            drawRow.className = 'step-actions';
 
-          var drawBtn = document.createElement('button');
-          drawBtn.type = 'button';
-          drawBtn.className = 'btn-primary' + (step.drawMode ? ' active-toggle' : '');
-          drawBtn.textContent = step.drawMode ? 'Draw Mode: ON' : 'Draw Mode: OFF';
-          drawBtn.addEventListener('click', function () {
-            var next = !step.drawMode;
-            steps.forEach(function (s) { s.drawMode = false; });
-            step.drawMode = next;
-            renderWorkspace();
-          });
-          drawRow.appendChild(drawBtn);
-          block.appendChild(drawRow);
-
-          /* Forescape Radio Buttons for Annotation Tools */
-          var toolGroup = document.createElement('div');
-          toolGroup.className = 'tool-radio-group';
-          toolGroup.setAttribute('role', 'radiogroup');
-          toolGroup.setAttribute('aria-label', 'Annotation tool for Step ' + (index + 1));
-
-          TOOL_OPTIONS.forEach(function (opt) {
-            var lbl = document.createElement('label');
-            lbl.className = 'tool-radio-option';
-
-            var radio = document.createElement('input');
-            radio.type = 'radio';
-            radio.name = 'tool-' + step.id;
-            radio.value = opt.value;
-            radio.checked = step.tool === opt.value;
-            radio.addEventListener('change', function () {
-              step.tool = opt.value;
-              steps.forEach(function (s) { s.drawMode = s.id === step.id; });
+            var drawBtn = document.createElement('button');
+            drawBtn.type = 'button';
+            drawBtn.className = 'btn-primary' + (step.drawMode ? ' active-toggle' : '');
+            drawBtn.textContent = step.drawMode
+              ? ('Drawing Image ' + (step.activeImageIndex + 1) + ': ON')
+              : ('Draw Mode: OFF' + (step.images.length > 1 ? ' (Image ' + (step.activeImageIndex + 1) + ')' : ''));
+            drawBtn.addEventListener('click', function () {
+              var next = !step.drawMode;
+              steps.forEach(function (s) { s.drawMode = false; });
+              step.drawMode = next;
               renderWorkspace();
             });
+            drawRow.appendChild(drawBtn);
+            block.appendChild(drawRow);
 
-            var span = document.createElement('span');
-            span.className = 'tool-radio-label';
-            span.textContent = opt.label;
+            /* Forescape Radio Buttons for Annotation Tools */
+            var toolGroup = document.createElement('div');
+            toolGroup.className = 'tool-radio-group';
+            toolGroup.setAttribute('role', 'radiogroup');
+            toolGroup.setAttribute('aria-label', 'Annotation tool for Step ' + (index + 1));
 
-            lbl.appendChild(radio);
-            lbl.appendChild(span);
-            toolGroup.appendChild(lbl);
-          });
-          block.appendChild(toolGroup);
+            TOOL_OPTIONS.forEach(function (opt) {
+              var lbl = document.createElement('label');
+              lbl.className = 'tool-radio-option';
 
-          /* Color Picker + Undo + Clear */
-          var act = document.createElement('div');
-          act.className = 'step-actions';
+              var radio = document.createElement('input');
+              radio.type = 'radio';
+              radio.name = 'tool-' + step.id;
+              radio.value = opt.value;
+              radio.checked = step.tool === opt.value;
+              radio.addEventListener('change', function () {
+                step.tool = opt.value;
+                steps.forEach(function (s) { s.drawMode = s.id === step.id; });
+                renderWorkspace();
+              });
 
-          var colorPicker = document.createElement('input');
-          colorPicker.type = 'color';
-          colorPicker.value = step.color || getDefaultRed();
-          colorPicker.title = 'Annotation Color';
-          colorPicker.style.width = '36px'; colorPicker.style.height = '34px';
-          colorPicker.style.border = '1px solid var(--glass-border)';
-          colorPicker.style.borderRadius = 'var(--radius-md)';
-          colorPicker.style.background = 'var(--input-bg)';
-          colorPicker.style.cursor = 'pointer';
-          colorPicker.addEventListener('input', function (e) { step.color = e.target.value; });
+              var span = document.createElement('span');
+              span.className = 'tool-radio-label';
+              span.textContent = opt.label;
 
-          var undoBtn = document.createElement('button');
-          undoBtn.type = 'button'; undoBtn.className = 'btn-subtle'; undoBtn.textContent = 'Undo';
-          undoBtn.addEventListener('click', function () {
-            undoLastStepAnnotation(step);
-            paintCanvas(document.getElementById('pv-cvs-' + step.id), document.getElementById('pv-stg-' + step.id), step, null, null);
-          });
+              lbl.appendChild(radio);
+              lbl.appendChild(span);
+              toolGroup.appendChild(lbl);
+            });
+            block.appendChild(toolGroup);
 
-          var clearBtn = document.createElement('button');
-          clearBtn.type = 'button'; clearBtn.className = 'btn-subtle'; clearBtn.textContent = 'Clear';
-          clearBtn.addEventListener('click', function () {
-            step.arrows = [];
-            step.markers = [];
-            step.shapes = [];
-            paintCanvas(document.getElementById('pv-cvs-' + step.id), document.getElementById('pv-stg-' + step.id), step, null, null);
-          });
+            /* Color Picker + Undo + Clear */
+            var act = document.createElement('div');
+            act.className = 'step-actions';
 
-          act.appendChild(colorPicker); act.appendChild(undoBtn); act.appendChild(clearBtn);
-          block.appendChild(act);
+            var colorPicker = document.createElement('input');
+            colorPicker.type = 'color';
+            colorPicker.value = step.color || getDefaultRed();
+            colorPicker.title = 'Annotation Color';
+            colorPicker.style.width = '36px'; colorPicker.style.height = '34px';
+            colorPicker.style.border = '1px solid var(--glass-border)';
+            colorPicker.style.borderRadius = 'var(--radius-md)';
+            colorPicker.style.background = 'var(--input-bg)';
+            colorPicker.style.cursor = 'pointer';
+            colorPicker.addEventListener('input', function (e) { step.color = e.target.value; });
+
+            var undoBtn = document.createElement('button');
+            undoBtn.type = 'button'; undoBtn.className = 'btn-subtle'; undoBtn.textContent = 'Undo';
+            undoBtn.addEventListener('click', function () {
+              undoLastStepAnnotation(activeImg, step);
+              paintCanvas(
+                document.getElementById('pv-cvs-' + step.id + '-' + activeImg.id),
+                document.getElementById('pv-stg-' + step.id + '-' + activeImg.id),
+                activeImg,
+                null,
+                null
+              );
+            });
+
+            var clearBtn = document.createElement('button');
+            clearBtn.type = 'button'; clearBtn.className = 'btn-subtle'; clearBtn.textContent = 'Clear';
+            clearBtn.addEventListener('click', function () {
+              activeImg.arrows = [];
+              activeImg.markers = [];
+              activeImg.shapes = [];
+              syncStepPrimaryImage(step);
+              paintCanvas(
+                document.getElementById('pv-cvs-' + step.id + '-' + activeImg.id),
+                document.getElementById('pv-stg-' + step.id + '-' + activeImg.id),
+                activeImg,
+                null,
+                null
+              );
+            });
+
+            act.appendChild(colorPicker); act.appendChild(undoBtn); act.appendChild(clearBtn);
+            block.appendChild(act);
+          }
+
           editorContainer.appendChild(block);
 
           /* Preview Item */
@@ -1105,52 +1237,89 @@
           pvTitle.textContent = step.title || 'Step ' + (index + 1);
           pv.appendChild(pvTitle);
 
-          var stg = document.createElement('div');
-          stg.className = 'image-stage' + (step.drawMode && step.imageSrc ? ' arrow-active' : '');
-          stg.id = 'pv-stg-' + step.id;
-
-          if (step.imageSrc) {
-            var img = document.createElement('img');
-            img.src = step.imageSrc;
-            var cvs = document.createElement('canvas');
-            cvs.className = 'step-canvas';
-            cvs.id = 'pv-cvs-' + step.id;
-            img.addEventListener('load', function () { paintCanvas(cvs, stg, step, null, null); });
-
-            cvs.addEventListener('mousedown', function (evt) {
-              if (!step.drawMode) return;
-              var pt = getNormalizedPoint(stg, evt);
-              var col = step.color || getDefaultRed();
-              if (step.tool === 'number') {
-                annotationSeq += 1;
-                step.markers.push({
-                  x: pt.x,
-                  y: pt.y,
-                  label: step.markers.length + 1,
-                  color: col,
-                  seq: annotationSeq
+          if (step.images.length > 0) {
+            step.images.forEach(function (imgObj, imgIdx) {
+              var isImgActive = step.drawMode && step.activeImageIndex === imgIdx;
+              if (step.images.length > 1) {
+                var pvImgMeta = document.createElement('div');
+                pvImgMeta.style.display = 'flex';
+                pvImgMeta.style.justifyContent = 'space-between';
+                pvImgMeta.style.fontSize = '0.78rem';
+                pvImgMeta.style.color = 'var(--text-muted)';
+                pvImgMeta.style.marginBottom = '6px';
+                var capSpan = document.createElement('span');
+                capSpan.textContent = 'Image ' + (imgIdx + 1) + ' of ' + step.images.length;
+                var drawHereBtn = document.createElement('button');
+                drawHereBtn.type = 'button';
+                drawHereBtn.style.background = 'none';
+                drawHereBtn.style.border = 'none';
+                drawHereBtn.style.cursor = 'pointer';
+                drawHereBtn.style.font = 'inherit';
+                drawHereBtn.style.fontWeight = '600';
+                drawHereBtn.style.color = isImgActive ? 'var(--accent-gold)' : 'var(--text-muted)';
+                drawHereBtn.textContent = isImgActive ? 'Drawing Mode: ON' : 'Annotate This Image';
+                drawHereBtn.addEventListener('click', function () {
+                  steps.forEach(function (s) { s.drawMode = false; });
+                  step.activeImageIndex = imgIdx;
+                  step.drawMode = !isImgActive;
+                  renderWorkspace();
                 });
-                paintCanvas(cvs, stg, step, null, null);
-                return;
+                pvImgMeta.appendChild(capSpan);
+                pvImgMeta.appendChild(drawHereBtn);
+                pv.appendChild(pvImgMeta);
               }
-              activeDrag = {
-                step: step,
-                canvas: cvs,
-                stage: stg,
-                startPt: pt,
-                kind: step.tool || 'arrow'
-              };
-            });
 
-            stg.appendChild(img); stg.appendChild(cvs);
-            requestAnimationFrame(function () { paintCanvas(cvs, stg, step, null, null); });
+              var stg = document.createElement('div');
+              stg.className = 'image-stage' + (isImgActive ? ' arrow-active' : '');
+              stg.id = 'pv-stg-' + step.id + '-' + imgObj.id;
+
+              var img = document.createElement('img');
+              img.src = imgObj.imageSrc;
+              var cvs = document.createElement('canvas');
+              cvs.className = 'step-canvas';
+              cvs.id = 'pv-cvs-' + step.id + '-' + imgObj.id;
+              img.addEventListener('load', function () { paintCanvas(cvs, stg, imgObj, null, null); });
+
+              cvs.addEventListener('mousedown', function (evt) {
+                if (!step.drawMode || step.activeImageIndex !== imgIdx) return;
+                var pt = getNormalizedPoint(stg, evt);
+                var col = step.color || getDefaultRed();
+                if (step.tool === 'number') {
+                  annotationSeq += 1;
+                  imgObj.markers.push({
+                    x: pt.x,
+                    y: pt.y,
+                    label: imgObj.markers.length + 1,
+                    color: col,
+                    seq: annotationSeq
+                  });
+                  syncStepPrimaryImage(step);
+                  paintCanvas(cvs, stg, imgObj, null, null);
+                  return;
+                }
+                activeDrag = {
+                  step: step,
+                  imgObj: imgObj,
+                  canvas: cvs,
+                  stage: stg,
+                  startPt: pt,
+                  kind: step.tool || 'arrow'
+                };
+              });
+
+              stg.appendChild(img); stg.appendChild(cvs);
+              pv.appendChild(stg);
+              requestAnimationFrame(function () { paintCanvas(cvs, stg, imgObj, null, null); });
+            });
           } else {
+            var emptyStg = document.createElement('div');
+            emptyStg.className = 'image-stage';
             var emp = document.createElement('div');
             emp.className = 'empty-stage';
-            emp.textContent = 'Upload a screenshot in Step ' + (index + 1) + ' to store on Google Drive & annotate.';
-            stg.appendChild(emp);
+            emp.textContent = 'Upload one or more screenshots in Step ' + (index + 1) + ' to store on Google Drive & annotate.';
+            emptyStg.appendChild(emp);
+            pv.appendChild(emptyStg);
           }
-          pv.appendChild(stg);
 
           var pvTxt = document.createElement('p');
           pvTxt.id = 'pv-text-' + step.id;
@@ -1339,7 +1508,10 @@
           id: 'step-1',
           title: 'Step 1: Initial Check',
           instructions: '',
+          images: [],
+          activeImageIndex: 0,
           imageSrc: '',
+          imageName: '',
           drawMode: false,
           tool: 'arrow',
           color: getDefaultRed(),
@@ -1364,7 +1536,10 @@
           id: 'step-' + stepSeq,
           title: 'Step ' + (steps.length + 1) + ': Next Action',
           instructions: '',
+          images: [],
+          activeImageIndex: 0,
           imageSrc: '',
+          imageName: '',
           drawMode: false,
           tool: 'arrow',
           color: getDefaultRed(),
@@ -1378,11 +1553,14 @@
       saveGuideBtn.addEventListener('click', function () {
         var title = guideTitleInput.value.trim() || 'Untitled Guide';
         var cleanSteps = steps.map(function (s) {
+          syncStepPrimaryImage(s);
           return {
             id: s.id,
             title: s.title,
             instructions: s.instructions,
+            images: s.images || [],
             imageSrc: s.imageSrc || '',
+            imageName: s.imageName || '',
             arrows: s.arrows || [],
             markers: s.markers || [],
             shapes: s.shapes || []

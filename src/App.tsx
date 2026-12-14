@@ -1,6 +1,7 @@
 import {ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ArrowLeft,
+  ArrowUp,
   ArrowUpRight,
   BookOpen,
   Check,
@@ -41,7 +42,14 @@ import {
   uploadImageToDrive,
   UserRole,
 } from './services/appsScriptClient';
-import {GuideStep, SavedGuide} from './utils/appsScriptTemplates';
+import {
+  getStepImages,
+  GuideStep,
+  normalizeGuideStep,
+  SavedGuide,
+  StepImage,
+  syncStepPrimaryImage,
+} from './utils/appsScriptTemplates';
 import {formatDateDDMonthYYYY} from './utils/dateFormat';
 
 const PAGE_WALLPAPER = '/src/assets/images/panoramic_forestscape_wallpaper_1796950091929.jpg';
@@ -70,6 +78,7 @@ function createBlankStep(stepNumber: number): GuideStep {
     id: `step-${Date.now()}-${stepNumber}`,
     title: `Step ${stepNumber}: Action Title`,
     instructions: '',
+    images: [],
     imageSrc: null,
     imageName: '',
     imgWidth: 1600,
@@ -78,6 +87,21 @@ function createBlankStep(stepNumber: number): GuideStep {
     markers: [],
     shapes: [],
   };
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      if (typeof ev.target?.result === 'string') {
+        resolve(ev.target.result);
+      } else {
+        reject(new Error(`Could not read ${file.name}.`));
+      }
+    };
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.readAsDataURL(file);
+  });
 }
 
 export default function App() {
@@ -109,7 +133,11 @@ export default function App() {
   const [editingGuideId, setEditingGuideId] = useState<string | null>(null);
   const [guideTitle, setGuideTitle] = useState('');
   const [steps, setSteps] = useState<GuideStep[]>([createBlankStep(1)]);
-  const [activeDrawStepId, setActiveDrawStepId] = useState<string | null>(null);
+  const [activeDrawTarget, setActiveDrawTarget] = useState<{
+    stepId: string;
+    imageId: string;
+  } | null>(null);
+  const [selectedImageByStep, setSelectedImageByStep] = useState<Record<string, string>>({});
   const [stepTools, setStepTools] = useState<Record<string, CanvasTool>>({});
   const [stepColors, setStepColors] = useState<Record<string, string>>({});
   const [uploadingSteps, setUploadingSteps] = useState<Record<string, boolean>>({});
@@ -299,7 +327,8 @@ export default function App() {
     }
     setAuthUser(null);
     setAdminView('guides');
-    setActiveDrawStepId(null);
+    setActiveDrawTarget(null);
+    setSelectedImageByStep({});
     selectReadingGuide(null);
     setActiveSection('public');
   }
@@ -309,7 +338,8 @@ export default function App() {
     setGuideTitle('');
     stepSeqRef.current = 1;
     setSteps([createBlankStep(1)]);
-    setActiveDrawStepId(null);
+    setActiveDrawTarget(null);
+    setSelectedImageByStep({});
     setStepTools({});
     setStepColors({});
     setUploadErrors({});
@@ -322,16 +352,21 @@ export default function App() {
     setGuideTitle(guide.title);
     const clonedSteps: GuideStep[] =
       guide.steps && guide.steps.length > 0
-        ? guide.steps.map((s) => ({
-            ...s,
-            arrows: s.arrows ? [...s.arrows] : [],
-            markers: s.markers ? [...s.markers] : [],
-            shapes: s.shapes ? [...s.shapes] : [],
-          }))
+        ? guide.steps.map((s, idx) => {
+            const norm = normalizeGuideStep(s, idx);
+            const imgs = getStepImages(norm).map((img) => ({
+              ...img,
+              arrows: [...img.arrows],
+              markers: [...img.markers],
+              shapes: [...img.shapes],
+            }));
+            return syncStepPrimaryImage(norm, imgs);
+          })
         : [createBlankStep(1)];
     stepSeqRef.current = clonedSteps.length + 1;
     setSteps(clonedSteps);
-    setActiveDrawStepId(null);
+    setActiveDrawTarget(null);
+    setSelectedImageByStep({});
     setStepTools({});
     setStepColors({});
     setUploadErrors({});
@@ -364,12 +399,7 @@ export default function App() {
       return;
     }
 
-    const packagedSteps: GuideStep[] = steps.map((s) => ({
-      ...s,
-      arrows: s.arrows || [],
-      markers: s.markers || [],
-      shapes: s.shapes || [],
-    }));
+    const packagedSteps: GuideStep[] = steps.map((s, idx) => normalizeGuideStep(s, idx));
 
     setSavingGuide(true);
     setSaveFeedback(null);
@@ -399,7 +429,7 @@ export default function App() {
   }
 
   function handleCancelEditing() {
-    setActiveDrawStepId(null);
+    setActiveDrawTarget(null);
     setSaveFeedback(null);
     setActiveSection('admin');
   }
@@ -411,8 +441,8 @@ export default function App() {
 
   function handleRemoveStep(stepId: string) {
     setSteps((prev) => (prev.length <= 1 ? prev : prev.filter((s) => s.id !== stepId)));
-    if (activeDrawStepId === stepId) {
-      setActiveDrawStepId(null);
+    if (activeDrawTarget?.stepId === stepId) {
+      setActiveDrawTarget(null);
     }
   }
 
@@ -420,72 +450,115 @@ export default function App() {
     setSteps((prev) => prev.map((s) => (s.id === stepId ? {...s, ...patch} : s)));
   }
 
-  function handleStepImageUpload(stepId: string, e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  async function handleStepImageUpload(stepId: string, e: ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    if (files.length === 0) return;
 
     setUploadingSteps((prev) => ({...prev, [stepId]: true}));
     setUploadErrors((prev) => ({...prev, [stepId]: ''}));
 
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-      const result = ev.target?.result;
-      if (typeof result !== 'string') {
-        setUploadingSteps((prev) => ({...prev, [stepId]: false}));
-        return;
-      }
-
-      try {
-        const driveOrPreviewUrl = await uploadImageToDrive(result, file.name, authUser?.token || '');
-        handleUpdateStep(stepId, {
+    try {
+      const addedImages: StepImage[] = [];
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        const dataUrl = await readFileAsDataUrl(file);
+        const driveOrPreviewUrl = await uploadImageToDrive(
+          dataUrl,
+          file.name,
+          authUser?.token || '',
+        );
+        addedImages.push({
+          id: `img-${stepId}-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
           imageSrc: driveOrPreviewUrl,
           imageName: file.name,
+          imgWidth: 1600,
+          imgHeight: 900,
           arrows: [],
           markers: [],
           shapes: [],
         });
-      } catch (err) {
-        setUploadErrors((prev) => ({
-          ...prev,
-          [stepId]: err instanceof Error ? err.message : 'Drive upload failed.',
-        }));
-      } finally {
-        setUploadingSteps((prev) => ({...prev, [stepId]: false}));
       }
-    };
-    reader.onerror = () => {
+
+      if (addedImages.length > 0) {
+        setSteps((prev) =>
+          prev.map((s) => {
+            if (s.id !== stepId) return s;
+            const nextImages = [...getStepImages(s), ...addedImages];
+            return syncStepPrimaryImage(s, nextImages);
+          }),
+        );
+        setSelectedImageByStep((prev) => ({...prev, [stepId]: addedImages[0].id}));
+      }
+    } catch (err) {
+      setUploadErrors((prev) => ({
+        ...prev,
+        [stepId]: err instanceof Error ? err.message : 'Drive upload failed.',
+      }));
+    } finally {
       setUploadingSteps((prev) => ({...prev, [stepId]: false}));
-      setUploadErrors((prev) => ({...prev, [stepId]: 'Could not read image file.'}));
-    };
-    reader.readAsDataURL(file);
+    }
   }
 
   function handleLoadSampleForStep(stepId: string) {
     setUploadErrors((prev) => ({...prev, [stepId]: ''}));
-    handleUpdateStep(stepId, {
+    const sampleImg: StepImage = {
+      id: `img-${stepId}-${Date.now()}-sample`,
       imageSrc: SAMPLE_IMAGE,
       imageName: 'metrio-campus-reference.jpg',
+      imgWidth: 1600,
+      imgHeight: 900,
       arrows: [],
       markers: [],
       shapes: [],
+    };
+    setSteps((prev) =>
+      prev.map((s) => {
+        if (s.id !== stepId) return s;
+        return syncStepPrimaryImage(s, [...getStepImages(s), sampleImg]);
+      }),
+    );
+    setSelectedImageByStep((prev) => ({...prev, [stepId]: sampleImg.id}));
+  }
+
+  function handleRemoveStepImage(stepId: string, imageId: string) {
+    let nextSelectedId: string | undefined;
+    setSteps((prev) =>
+      prev.map((s) => {
+        if (s.id !== stepId) return s;
+        const nextImages = getStepImages(s).filter((img) => img.id !== imageId);
+        nextSelectedId = nextImages[0]?.id;
+        return syncStepPrimaryImage(s, nextImages);
+      }),
+    );
+    if (activeDrawTarget?.stepId === stepId && activeDrawTarget.imageId === imageId) {
+      setActiveDrawTarget(null);
+    }
+    setSelectedImageByStep((prev) => {
+      if (prev[stepId] !== imageId) return prev;
+      const copy = {...prev};
+      if (nextSelectedId) {
+        copy[stepId] = nextSelectedId;
+      } else {
+        delete copy[stepId];
+      }
+      return copy;
     });
   }
 
-  function handleRemoveStepImage(stepId: string) {
-    handleUpdateStep(stepId, {
-      imageSrc: null,
-      imageName: '',
-      arrows: [],
-      markers: [],
-      shapes: [],
-    });
-    if (activeDrawStepId === stepId) {
-      setActiveDrawStepId(null);
-    }
-    const inputEl = fileInputRefs.current[stepId];
-    if (inputEl) {
-      inputEl.value = '';
-    }
+  function handleMoveStepImageUp(stepId: string, imgIndex: number) {
+    if (imgIndex <= 0) return;
+    setSteps((prev) =>
+      prev.map((s) => {
+        if (s.id !== stepId) return s;
+        const list = [...getStepImages(s)];
+        if (imgIndex >= list.length) return s;
+        const swapped = list[imgIndex - 1];
+        list[imgIndex - 1] = list[imgIndex];
+        list[imgIndex] = swapped;
+        return syncStepPrimaryImage(s, list);
+      }),
+    );
   }
 
   function getStepTool(stepId: string): CanvasTool {
@@ -507,76 +580,86 @@ export default function App() {
     setStepColors((prev) => ({...prev, [stepId]: resolved}));
   }
 
-  function handleAddArrow(stepId: string, arrow: NormalizedArrow) {
-    setSteps((prev) =>
-      prev.map((s) => (s.id === stepId ? {...s, arrows: [...s.arrows, arrow]} : s)),
-    );
-  }
-
-  function handleAddMarker(stepId: string, marker: NormalizedMarker) {
-    setSteps((prev) =>
-      prev.map((s) => (s.id === stepId ? {...s, markers: [...(s.markers || []), marker]} : s)),
-    );
-  }
-
-  function handleAddShape(stepId: string, shape: NormalizedShape) {
-    setSteps((prev) =>
-      prev.map((s) => (s.id === stepId ? {...s, shapes: [...(s.shapes || []), shape]} : s)),
-    );
-  }
-
-  function handleUndoAnnotation(stepId: string) {
-    const tool = getStepTool(stepId);
+  function updateStepImage(
+    stepId: string,
+    imageId: string,
+    updater: (img: StepImage) => StepImage,
+  ) {
     setSteps((prev) =>
       prev.map((s) => {
         if (s.id !== stepId) return s;
-        const arrows = s.arrows || [];
-        const markers = s.markers || [];
-        const shapes = s.shapes || [];
-
-        const candidates: {kind: 'arrow' | 'marker' | 'shape'; seq: number}[] = [];
-        if (arrows.length > 0) {
-          candidates.push({kind: 'arrow', seq: arrows[arrows.length - 1].seq ?? 0});
-        }
-        if (markers.length > 0) {
-          candidates.push({kind: 'marker', seq: markers[markers.length - 1].seq ?? 0});
-        }
-        if (shapes.length > 0) {
-          candidates.push({kind: 'shape', seq: shapes[shapes.length - 1].seq ?? 0});
-        }
-        if (candidates.length === 0) return s;
-
-        candidates.sort((a, b) => b.seq - a.seq);
-        const newest = candidates[0];
-        // If legacy items have no seq, respect active tool first
-        let targetKind = newest.kind;
-        if (newest.seq === 0) {
-          if (tool === 'number' && markers.length > 0) targetKind = 'marker';
-          else if ((tool === 'circle' || tool === 'square') && shapes.length > 0) {
-            targetKind = 'shape';
-          } else if (arrows.length > 0) targetKind = 'arrow';
-        }
-
-        if (targetKind === 'shape') return {...s, shapes: shapes.slice(0, -1)};
-        if (targetKind === 'marker') return {...s, markers: markers.slice(0, -1)};
-        return {...s, arrows: arrows.slice(0, -1)};
+        const nextImages = getStepImages(s).map((img) => (img.id === imageId ? updater(img) : img));
+        return syncStepPrimaryImage(s, nextImages);
       }),
     );
   }
 
-  function handleClearAnnotations(stepId: string) {
-    setSteps((prev) =>
-      prev.map((s) => (s.id === stepId ? {...s, arrows: [], markers: [], shapes: []} : s)),
-    );
+  function handleAddArrow(stepId: string, imageId: string, arrow: NormalizedArrow) {
+    updateStepImage(stepId, imageId, (img) => ({...img, arrows: [...img.arrows, arrow]}));
   }
 
-  function handleImageDims(stepId: string, w: number, h: number) {
+  function handleAddMarker(stepId: string, imageId: string, marker: NormalizedMarker) {
+    updateStepImage(stepId, imageId, (img) => ({...img, markers: [...img.markers, marker]}));
+  }
+
+  function handleAddShape(stepId: string, imageId: string, shape: NormalizedShape) {
+    updateStepImage(stepId, imageId, (img) => ({...img, shapes: [...img.shapes, shape]}));
+  }
+
+  function handleUndoAnnotation(stepId: string, imageId: string) {
+    const tool = getStepTool(stepId);
+    updateStepImage(stepId, imageId, (img) => {
+      const arrows = img.arrows || [];
+      const markers = img.markers || [];
+      const shapes = img.shapes || [];
+
+      const candidates: {kind: 'arrow' | 'marker' | 'shape'; seq: number}[] = [];
+      if (arrows.length > 0) {
+        candidates.push({kind: 'arrow', seq: arrows[arrows.length - 1].seq ?? 0});
+      }
+      if (markers.length > 0) {
+        candidates.push({kind: 'marker', seq: markers[markers.length - 1].seq ?? 0});
+      }
+      if (shapes.length > 0) {
+        candidates.push({kind: 'shape', seq: shapes[shapes.length - 1].seq ?? 0});
+      }
+      if (candidates.length === 0) return img;
+
+      candidates.sort((a, b) => b.seq - a.seq);
+      const newest = candidates[0];
+      let targetKind = newest.kind;
+      if (newest.seq === 0) {
+        if (tool === 'number' && markers.length > 0) targetKind = 'marker';
+        else if ((tool === 'circle' || tool === 'square') && shapes.length > 0) {
+          targetKind = 'shape';
+        } else if (arrows.length > 0) targetKind = 'arrow';
+      }
+
+      if (targetKind === 'shape') return {...img, shapes: shapes.slice(0, -1)};
+      if (targetKind === 'marker') return {...img, markers: markers.slice(0, -1)};
+      return {...img, arrows: arrows.slice(0, -1)};
+    });
+  }
+
+  function handleClearAnnotations(stepId: string, imageId: string) {
+    updateStepImage(stepId, imageId, (img) => ({...img, arrows: [], markers: [], shapes: []}));
+  }
+
+  function handleImageDims(stepId: string, imageId: string, w: number, h: number) {
     setSteps((prev) =>
-      prev.map((s) =>
-        s.id === stepId && (s.imgWidth !== w || s.imgHeight !== h)
-          ? {...s, imgWidth: w, imgHeight: h}
-          : s,
-      ),
+      prev.map((s) => {
+        if (s.id !== stepId) return s;
+        const currentImages = getStepImages(s);
+        let changed = false;
+        const nextImages = currentImages.map((img) => {
+          if (img.id === imageId && (img.imgWidth !== w || img.imgHeight !== h)) {
+            changed = true;
+            return {...img, imgWidth: w, imgHeight: h};
+          }
+          return img;
+        });
+        return changed ? syncStepPrimaryImage(s, nextImages) : s;
+      }),
     );
   }
 
@@ -798,38 +881,57 @@ export default function App() {
                 </h1>
 
                 <div className="space-y-8">
-                  {readingGuide.steps.map((step, idx) => (
-                    <section
-                      key={step.id}
-                      className="pt-7 border-t first:pt-0 first:border-t-0"
-                      style={{borderColor: 'var(--glass-border)'}}
-                    >
-                      <h2 className="label-kicker text-sm mb-3.5">
-                        {step.title.trim() || `Step ${idx + 1}`}
-                      </h2>
-
-                      {step.imageSrc && (
-                        <div className="mb-4">
-                          <StepCanvasStage
-                            stepId={`reader-${step.id}`}
-                            imageSrc={step.imageSrc}
-                            altText={step.title.trim() || `Step ${idx + 1} illustration`}
-                            arrows={step.arrows || []}
-                            markers={step.markers || []}
-                            shapes={step.shapes || []}
-                            drawMode={false}
-                          />
-                        </div>
-                      )}
-
-                      <p
-                        className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words"
-                        style={{color: 'var(--text-muted)'}}
+                  {readingGuide.steps.map((step, idx) => {
+                    const stepImages = getStepImages(step);
+                    return (
+                      <section
+                        key={step.id}
+                        className="pt-7 border-t first:pt-0 first:border-t-0"
+                        style={{borderColor: 'var(--glass-border)'}}
                       >
-                        {step.instructions.trim() || 'Follow the visual annotations shown above.'}
-                      </p>
-                    </section>
-                  ))}
+                        <h2 className="label-kicker text-sm mb-3.5">
+                          {step.title.trim() || `Step ${idx + 1}`}
+                        </h2>
+
+                        {stepImages.length > 0 && (
+                          <div className="space-y-4 mb-4">
+                            {stepImages.map((img, imgIdx) => (
+                              <div key={img.id}>
+                                {stepImages.length > 1 && (
+                                  <p
+                                    className="text-xs mb-1.5 tabular-nums"
+                                    style={{color: 'var(--text-muted)'}}
+                                  >
+                                    Screenshot {imgIdx + 1} of {stepImages.length}
+                                  </p>
+                                )}
+                                <StepCanvasStage
+                                  stepId={`reader-${step.id}-${img.id}`}
+                                  imageSrc={img.imageSrc}
+                                  altText={
+                                    img.imageName ||
+                                    step.title.trim() ||
+                                    `Step ${idx + 1} illustration ${imgIdx + 1}`
+                                  }
+                                  arrows={img.arrows}
+                                  markers={img.markers}
+                                  shapes={img.shapes}
+                                  drawMode={false}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        <p
+                          className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words"
+                          style={{color: 'var(--text-muted)'}}
+                        >
+                          {step.instructions.trim() || 'Follow the visual annotations shown above.'}
+                        </p>
+                      </section>
+                    );
+                  })}
                 </div>
               </article>
             </div>
@@ -1315,15 +1417,28 @@ export default function App() {
 
               <div className="space-y-5">
                 {steps.map((step, idx) => {
-                  const isDrawingThisStep = activeDrawStepId === step.id;
+                  const stepImages = getStepImages(step);
+                  const activeImg =
+                    stepImages.find((img) => img.id === selectedImageByStep[step.id]) ??
+                    stepImages[0] ??
+                    null;
+                  const isDrawingThisStep = Boolean(
+                    activeImg &&
+                      activeDrawTarget?.stepId === step.id &&
+                      activeDrawTarget.imageId === activeImg.id,
+                  );
                   const currentTool = getStepTool(step.id);
                   const currentColor = getStepColor(step.id);
                   const isUploading = Boolean(uploadingSteps[step.id]);
                   const uploadErr = uploadErrors[step.id];
-                  const totalAnnotations =
-                    step.arrows.length +
-                    (step.markers?.length || 0) +
-                    (step.shapes?.length || 0);
+                  const activeAnnotations = activeImg
+                    ? activeImg.arrows.length +
+                      activeImg.markers.length +
+                      activeImg.shapes.length
+                    : 0;
+                  const activeImgIndex = activeImg
+                    ? stepImages.findIndex((img) => img.id === activeImg.id)
+                    : -1;
 
                   return (
                     <div key={step.id} className="callout-box p-4 sm:p-5 space-y-3.5">
@@ -1382,30 +1497,19 @@ export default function App() {
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <label
                             htmlFor={`step-upload-${step.id}`}
-                            className="block text-xs font-semibold"
+                            className="block text-xs font-semibold tabular-nums"
                             style={{color: 'var(--text-main)'}}
                           >
-                            Screenshot
+                            Screenshots{stepImages.length > 0 ? ` · ${stepImages.length}` : ''}
                           </label>
-                          {step.imageSrc ? (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveStepImage(step.id)}
-                              className="text-xs cursor-pointer hover:underline"
-                              style={{color: 'var(--text-muted)'}}
-                            >
-                              Remove Image
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleLoadSampleForStep(step.id)}
-                              className="text-xs cursor-pointer hover:underline"
-                              style={{color: 'var(--accent-gold)'}}
-                            >
-                              Load Sample
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleLoadSampleForStep(step.id)}
+                            className="text-xs cursor-pointer hover:underline"
+                            style={{color: 'var(--accent-gold)'}}
+                          >
+                            {stepImages.length > 0 ? '+ Add Sample' : 'Load Sample'}
+                          </button>
                         </div>
 
                         <input
@@ -1415,7 +1519,8 @@ export default function App() {
                           id={`step-upload-${step.id}`}
                           type="file"
                           accept="image/*"
-                          onChange={(e) => handleStepImageUpload(step.id, e)}
+                          multiple
+                          onChange={(e) => void handleStepImageUpload(step.id, e)}
                           className="sr-only"
                         />
 
@@ -1430,27 +1535,39 @@ export default function App() {
                             <span>
                               {isUploading
                                 ? 'Uploading to Drive...'
-                                : step.imageSrc
-                                  ? 'Replace Screenshot'
-                                  : 'Upload Screenshot'}
+                                : stepImages.length > 0
+                                  ? '+ Add Screenshot(s)'
+                                  : 'Upload Screenshot(s)'}
                             </span>
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setActiveDrawStepId((prev) => (prev === step.id ? null : step.id))
-                            }
-                            className="btn-primary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-                            style={
-                              isDrawingThisStep ? {borderColor: 'var(--accent-gold)'} : undefined
-                            }
-                          >
-                            <ArrowUpRight className="w-3.5 h-3.5" />
-                            <span>
-                              {isDrawingThisStep ? 'Draw Mode: ON' : 'Draw Arrow Mode'}
-                            </span>
-                          </button>
+                          {activeImg && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveDrawTarget((prev) =>
+                                  prev?.stepId === step.id && prev.imageId === activeImg.id
+                                    ? null
+                                    : {stepId: step.id, imageId: activeImg.id},
+                                )
+                              }
+                              className="btn-primary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                              style={
+                                isDrawingThisStep ? {borderColor: 'var(--accent-gold)'} : undefined
+                              }
+                            >
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                              <span>
+                                {isDrawingThisStep
+                                  ? stepImages.length > 1
+                                    ? `Drawing Image ${activeImgIndex + 1}: ON`
+                                    : 'Draw Mode: ON'
+                                  : stepImages.length > 1
+                                    ? `Draw on Image ${activeImgIndex + 1}`
+                                    : 'Draw Arrow Mode'}
+                              </span>
+                            </button>
+                          )}
                         </div>
 
                         {uploadErr && (
@@ -1459,98 +1576,228 @@ export default function App() {
                           </p>
                         )}
 
-                        {/* Forescape Tool Radio Selector + Color Picker + Undo/Clear */}
-                        <div
-                          role="radiogroup"
-                          aria-label={`Annotation tool for Step ${idx + 1}`}
-                          className="flex flex-wrap items-center gap-1.5 mb-2.5"
-                        >
-                          {TOOL_OPTIONS.map((opt) => {
-                            const isChecked = currentTool === opt.value;
-                            return (
-                              <label
-                                key={opt.value}
-                                className="relative inline-flex cursor-pointer"
-                              >
-                                <input
-                                  type="radio"
-                                  name={`annotation-tool-${step.id}`}
-                                  value={opt.value}
-                                  checked={isChecked}
-                                  onChange={() => {
-                                    setStepTools((prev) => ({...prev, [step.id]: opt.value}));
-                                    setActiveDrawStepId(step.id);
-                                  }}
-                                  className="sr-only"
-                                />
-                                <span
-                                  className={`px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
-                                    isChecked ? 'btn-primary' : 'btn-secondary'
-                                  }`}
-                                  style={
-                                    isChecked
-                                      ? {borderColor: 'var(--accent-gold)'}
-                                      : {color: 'var(--text-muted)'}
-                                  }
-                                >
-                                  {opt.value === 'arrow' && <ArrowUpRight className="w-3 h-3" />}
-                                  {opt.value === 'number' && <Hash className="w-3 h-3" />}
-                                  {opt.value === 'circle' && <Circle className="w-3 h-3" />}
-                                  {opt.value === 'square' && <Square className="w-3 h-3" />}
-                                  <span>{opt.label}</span>
-                                </span>
-                              </label>
-                            );
-                          })}
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2">
-                          {/* Preset Swatches + Native Color Picker */}
-                          <div className="flex items-center gap-1.5 px-2 py-1 input-field">
-                            {COLOR_SWATCHES.map((sw) => (
-                              <button
-                                key={sw.label}
-                                type="button"
-                                onClick={() => handleSetStepColor(step.id, sw.value)}
-                                title={`Use ${sw.label}`}
-                                aria-label={`Select ${sw.label} color`}
-                                className="w-4 h-4 rounded-full cursor-pointer border"
-                                style={{
-                                  backgroundColor: sw.value,
-                                  borderColor: 'var(--glass-border)',
-                                }}
-                              />
-                            ))}
-                            <input
-                              type="color"
-                              value={currentColor}
-                              onChange={(e) => handleSetStepColor(step.id, e.target.value)}
-                              aria-label="Custom annotation color"
-                              title="Pick custom annotation color"
-                              className="w-5 h-5 cursor-pointer bg-transparent border-0 p-0"
-                            />
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => handleUndoAnnotation(step.id)}
-                            disabled={totalAnnotations === 0}
-                            className="btn-secondary px-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        {stepImages.length > 0 && (
+                          <div
+                            className="mb-3 border-t divide-y"
+                            style={{borderColor: 'var(--glass-border)'}}
                           >
-                            <Undo2 className="w-3 h-3" />
-                            <span>Undo</span>
-                          </button>
+                            {stepImages.map((img, imgIdx) => {
+                              const isSelected = activeImg?.id === img.id;
+                              const isDrawingImg =
+                                activeDrawTarget?.stepId === step.id &&
+                                activeDrawTarget.imageId === img.id;
+                              const markCount =
+                                img.arrows.length + img.markers.length + img.shapes.length;
 
-                          {totalAnnotations > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleClearAnnotations(step.id)}
-                              className="btn-secondary px-2.5 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
+                              return (
+                                <div
+                                  key={img.id}
+                                  className="py-2 flex items-center justify-between gap-2"
+                                  style={{borderColor: 'var(--glass-border)'}}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedImageByStep((prev) => ({
+                                        ...prev,
+                                        [step.id]: img.id,
+                                      }))
+                                    }
+                                    className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                                  >
+                                    <img
+                                      src={img.imageSrc}
+                                      alt={img.imageName || `Image ${imgIdx + 1}`}
+                                      referrerPolicy="no-referrer"
+                                      className="w-11 h-8 object-cover shrink-0"
+                                      style={{
+                                        borderRadius: '4px',
+                                        border: isSelected
+                                          ? '1.5px solid var(--accent-gold)'
+                                          : '1px solid var(--glass-border)',
+                                      }}
+                                    />
+                                    <div className="min-w-0">
+                                      <p
+                                        className="text-xs font-semibold truncate tabular-nums"
+                                        style={{
+                                          color: isSelected
+                                            ? 'var(--accent-gold)'
+                                            : 'var(--text-main)',
+                                        }}
+                                      >
+                                        Image {imgIdx + 1}
+                                        {markCount > 0 ? ` · ${markCount} marks` : ''}
+                                      </p>
+                                      <p
+                                        className="text-xs truncate"
+                                        style={{color: 'var(--text-muted)'}}
+                                      >
+                                        {img.imageName || 'screenshot.png'}
+                                      </p>
+                                    </div>
+                                  </button>
+
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {imgIdx > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleMoveStepImageUp(step.id, imgIdx)}
+                                        aria-label={`Move Image ${imgIdx + 1} up`}
+                                        title="Move up"
+                                        className="btn-secondary p-1.5 text-xs cursor-pointer"
+                                      >
+                                        <ArrowUp className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedImageByStep((prev) => ({
+                                          ...prev,
+                                          [step.id]: img.id,
+                                        }));
+                                        setActiveDrawTarget((prev) =>
+                                          prev?.stepId === step.id && prev.imageId === img.id
+                                            ? null
+                                            : {stepId: step.id, imageId: img.id},
+                                        );
+                                      }}
+                                      className={`px-2.5 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                                        isDrawingImg ? 'btn-primary' : 'btn-secondary'
+                                      }`}
+                                      style={
+                                        isDrawingImg
+                                          ? {borderColor: 'var(--accent-gold)'}
+                                          : undefined
+                                      }
+                                    >
+                                      {isDrawingImg ? 'Drawing' : 'Annotate'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveStepImage(step.id, img.id)}
+                                      aria-label={`Remove Image ${imgIdx + 1}`}
+                                      title="Remove image"
+                                      className="btn-secondary p-1.5 text-xs cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {activeImg && (
+                          <>
+                            {stepImages.length > 1 && (
+                              <p
+                                className="text-xs mb-2 tabular-nums"
+                                style={{color: 'var(--text-muted)'}}
+                              >
+                                Tools target <strong style={{color: 'var(--text-main)'}}>Image {activeImgIndex + 1}</strong> of {stepImages.length}
+                              </p>
+                            )}
+
+                            {/* Forescape Tool Radio Selector + Color Picker + Undo/Clear */}
+                            <div
+                              role="radiogroup"
+                              aria-label={`Annotation tool for Step ${idx + 1}`}
+                              className="flex flex-wrap items-center gap-1.5 mb-2.5"
                             >
-                              Clear ({totalAnnotations})
-                            </button>
-                          )}
-                        </div>
+                              {TOOL_OPTIONS.map((opt) => {
+                                const isChecked = currentTool === opt.value;
+                                return (
+                                  <label
+                                    key={opt.value}
+                                    className="relative inline-flex cursor-pointer"
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`annotation-tool-${step.id}`}
+                                      value={opt.value}
+                                      checked={isChecked}
+                                      onChange={() => {
+                                        setStepTools((prev) => ({...prev, [step.id]: opt.value}));
+                                        setActiveDrawTarget({
+                                          stepId: step.id,
+                                          imageId: activeImg.id,
+                                        });
+                                      }}
+                                      className="sr-only"
+                                    />
+                                    <span
+                                      className={`px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                                        isChecked ? 'btn-primary' : 'btn-secondary'
+                                      }`}
+                                      style={
+                                        isChecked
+                                          ? {borderColor: 'var(--accent-gold)'}
+                                          : {color: 'var(--text-muted)'}
+                                      }
+                                    >
+                                      {opt.value === 'arrow' && <ArrowUpRight className="w-3 h-3" />}
+                                      {opt.value === 'number' && <Hash className="w-3 h-3" />}
+                                      {opt.value === 'circle' && <Circle className="w-3 h-3" />}
+                                      {opt.value === 'square' && <Square className="w-3 h-3" />}
+                                      <span>{opt.label}</span>
+                                    </span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {/* Preset Swatches + Native Color Picker */}
+                              <div className="flex items-center gap-1.5 px-2 py-1 input-field">
+                                {COLOR_SWATCHES.map((sw) => (
+                                  <button
+                                    key={sw.label}
+                                    type="button"
+                                    onClick={() => handleSetStepColor(step.id, sw.value)}
+                                    title={`Use ${sw.label}`}
+                                    aria-label={`Select ${sw.label} color`}
+                                    className="w-4 h-4 rounded-full cursor-pointer border"
+                                    style={{
+                                      backgroundColor: sw.value,
+                                      borderColor: 'var(--glass-border)',
+                                    }}
+                                  />
+                                ))}
+                                <input
+                                  type="color"
+                                  value={currentColor}
+                                  onChange={(e) => handleSetStepColor(step.id, e.target.value)}
+                                  aria-label="Custom annotation color"
+                                  title="Pick custom annotation color"
+                                  className="w-5 h-5 cursor-pointer bg-transparent border-0 p-0"
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => handleUndoAnnotation(step.id, activeImg.id)}
+                                disabled={activeAnnotations === 0}
+                                className="btn-secondary px-2.5 py-1.5 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                <Undo2 className="w-3 h-3" />
+                                <span>Undo</span>
+                              </button>
+
+                              {activeAnnotations > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleClearAnnotations(step.id, activeImg.id)}
+                                  className="btn-secondary px-2.5 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
+                                >
+                                  Clear ({activeAnnotations})
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -1580,9 +1827,10 @@ export default function App() {
 
               <div className="space-y-8">
                 {steps.map((step, idx) => {
-                  const isDrawActive = activeDrawStepId === step.id;
+                  const stepImages = getStepImages(step);
                   const currentTool = getStepTool(step.id);
                   const currentColor = getStepColor(step.id);
+                  const isDrawingInStep = activeDrawTarget?.stepId === step.id;
 
                   return (
                     <article
@@ -1594,7 +1842,7 @@ export default function App() {
                         <h3 className="label-kicker text-sm">
                           {step.title.trim() || `Step ${idx + 1}`}
                         </h3>
-                        {isDrawActive && step.imageSrc && (
+                        {isDrawingInStep && stepImages.length > 0 && (
                           <span className="text-xs font-medium" style={{color: 'var(--accent-gold)'}}>
                             {currentTool === 'number'
                               ? 'Click image to place numbered marker'
@@ -1604,22 +1852,79 @@ export default function App() {
                       </div>
 
                       <div className="mb-4">
-                        {step.imageSrc ? (
-                          <StepCanvasStage
-                            stepId={step.id}
-                            imageSrc={step.imageSrc}
-                            altText={step.title.trim() || `Step ${idx + 1} screenshot`}
-                            arrows={step.arrows}
-                            markers={step.markers || []}
-                            shapes={step.shapes || []}
-                            drawMode={isDrawActive}
-                            activeTool={currentTool}
-                            annotationColor={currentColor}
-                            onAddArrow={handleAddArrow}
-                            onAddMarker={handleAddMarker}
-                            onAddShape={handleAddShape}
-                            onImageLoadDims={handleImageDims}
-                          />
+                        {stepImages.length > 0 ? (
+                          <div className="space-y-4">
+                            {stepImages.map((img, imgIdx) => {
+                              const isDrawActive =
+                                activeDrawTarget?.stepId === step.id &&
+                                activeDrawTarget.imageId === img.id;
+
+                              return (
+                                <div key={img.id}>
+                                  {stepImages.length > 1 && (
+                                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                                      <span
+                                        className="text-xs tabular-nums"
+                                        style={{color: 'var(--text-muted)'}}
+                                      >
+                                        Image {imgIdx + 1} of {stepImages.length}
+                                        {img.imageName ? ` · ${img.imageName}` : ''}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedImageByStep((prev) => ({
+                                            ...prev,
+                                            [step.id]: img.id,
+                                          }));
+                                          setActiveDrawTarget((prev) =>
+                                            prev?.stepId === step.id && prev.imageId === img.id
+                                              ? null
+                                              : {stepId: step.id, imageId: img.id},
+                                          );
+                                        }}
+                                        className="text-xs font-semibold cursor-pointer hover:underline"
+                                        style={{
+                                          color: isDrawActive
+                                            ? 'var(--accent-gold)'
+                                            : 'var(--text-muted)',
+                                        }}
+                                      >
+                                        {isDrawActive ? 'Drawing Mode: ON' : 'Annotate This Image'}
+                                      </button>
+                                    </div>
+                                  )}
+                                  <StepCanvasStage
+                                    stepId={img.id}
+                                    imageSrc={img.imageSrc}
+                                    altText={
+                                      img.imageName ||
+                                      step.title.trim() ||
+                                      `Step ${idx + 1} screenshot ${imgIdx + 1}`
+                                    }
+                                    arrows={img.arrows}
+                                    markers={img.markers}
+                                    shapes={img.shapes}
+                                    drawMode={isDrawActive}
+                                    activeTool={currentTool}
+                                    annotationColor={currentColor}
+                                    onAddArrow={(targetImageId, arrow) =>
+                                      handleAddArrow(step.id, targetImageId, arrow)
+                                    }
+                                    onAddMarker={(targetImageId, marker) =>
+                                      handleAddMarker(step.id, targetImageId, marker)
+                                    }
+                                    onAddShape={(targetImageId, shape) =>
+                                      handleAddShape(step.id, targetImageId, shape)
+                                    }
+                                    onImageLoadDims={(targetImageId, w, h) =>
+                                      handleImageDims(step.id, targetImageId, w, h)
+                                    }
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
                         ) : (
                           <div className="callout-box p-7 text-center">
                             <p className="text-xs sm:text-sm mb-3" style={{color: 'var(--text-muted)'}}>
@@ -1631,7 +1936,7 @@ export default function App() {
                                 onClick={() => fileInputRefs.current[step.id]?.click()}
                                 className="btn-primary px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
                               >
-                                Upload Screenshot
+                                Upload Screenshot(s)
                               </button>
                               <button
                                 type="button"

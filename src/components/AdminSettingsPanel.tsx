@@ -34,6 +34,7 @@ import {
   UserRole,
   validateAppsScriptExecUrl,
 } from '../services/appsScriptClient';
+import {getStepImages, syncStepPrimaryImage} from '../utils/appsScriptTemplates';
 import {formatDateDDMonthYYYY} from '../utils/dateFormat';
 
 interface AdminSettingsPanelProps {
@@ -243,15 +244,22 @@ export function AdminSettingsPanel({
       for (const localGuide of unsyncedGuides) {
         const preparedSteps = await Promise.all(
           localGuide.steps.map(async (step) => {
-            if (step.imageSrc && step.imageSrc.startsWith('data:image/')) {
-              const driveUrl = await uploadImageToDrive(
-                step.imageSrc,
-                step.imageName || 'screenshot.png',
-                activeToken,
-              );
-              return {...step, imageSrc: driveUrl};
-            }
-            return step;
+            const imgs = getStepImages(step);
+            if (imgs.length === 0) return step;
+            const uploadedImgs = await Promise.all(
+              imgs.map(async (img) => {
+                if (img.imageSrc.startsWith('data:image/')) {
+                  const driveUrl = await uploadImageToDrive(
+                    img.imageSrc,
+                    img.imageName || 'screenshot.png',
+                    activeToken,
+                  );
+                  return {...img, imageSrc: driveUrl};
+                }
+                return img;
+              }),
+            );
+            return syncStepPrimaryImage(step, uploadedImgs);
           }),
         );
         await saveGuide(localGuide.id, localGuide.title, preparedSteps, activeToken);
