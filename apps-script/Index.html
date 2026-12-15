@@ -35,7 +35,19 @@
       --arrow-red: #ef4444;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    *::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
 
     body {
       min-height: 100vh;
@@ -187,12 +199,45 @@
     .reader-step { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--glass-border); }
     .reader-step:first-child { padding-top: 0; margin-top: 0; border-top: none; }
 
-    .workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 20px; }
+    .workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
     .workspace-grid { display: grid; grid-template-columns: minmax(340px, 460px) 1fr; gap: 24px; align-items: start; }
-    .steps-editor-list { display: flex; flex-direction: column; gap: 18px; margin-top: 20px; }
+    .step-tab-bar {
+      display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto;
+      padding: 12px 0; margin: 14px 0 6px; border-top: 1px solid var(--glass-border); border-bottom: 1px solid var(--glass-border);
+    }
+    .step-tab-btn {
+      padding: 6px 12px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; flex-shrink: 0;
+      border-radius: var(--radius-md); border: 1px solid var(--glass-border);
+      background: var(--input-bg); color: var(--text-muted); cursor: pointer; font-family: inherit;
+    }
+    .step-tab-btn.active {
+      background: var(--brand-green); border-color: var(--accent-gold); color: var(--text-main);
+    }
+    .steps-editor-list { display: flex; flex-direction: column; gap: 18px; margin-top: 12px; }
     .step-editor-block { padding: 18px; background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: var(--radius-md); }
     .step-field { margin-bottom: 12px; }
     .step-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    @media (min-width: 981px) {
+      #editor-workspace .workspace-toolbar { position: sticky; top: 12px; z-index: 20; }
+      #editor-workspace .workspace-grid > section:first-child {
+        position: sticky;
+        top: 64px;
+        height: calc(100vh - 180px);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      #editor-workspace .workspace-grid > section:last-child {
+        height: calc(100vh - 180px);
+        overflow-y: auto;
+      }
+      #editor-steps-container {
+        flex: 1;
+        overflow-y: auto;
+        padding-right: 4px;
+      }
+    }
 
     .image-stage {
       position: relative; width: 100%; margin-bottom: 14px; border-radius: var(--radius-md);
@@ -371,15 +416,18 @@
 
       <div class="workspace-grid">
         <section class="glass-panel">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 18px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-shrink: 0;">
             <div>
               <span class="label-kicker">Step Manager</span>
-              <h2 style="font-size: 1.25rem;">Build Guide</h2>
+              <h2 style="font-size: 1.25rem;">Edit Guide</h2>
             </div>
             <button type="button" class="btn-primary" id="add-step-btn">+ Add New Step</button>
           </div>
-          <label class="field-label" for="guide-title-input">Guide Name</label>
-          <input id="guide-title-input" type="text" class="input-control" placeholder="Enter guide title..." />
+          <div style="flex-shrink: 0;">
+            <label class="field-label" for="guide-title-input">Guide Name</label>
+            <input id="guide-title-input" type="text" class="input-control" placeholder="Enter guide title..." />
+            <div class="step-tab-bar" id="step-tab-bar" role="tablist" aria-label="Guide steps"></div>
+          </div>
           <div class="steps-editor-list" id="editor-steps-container"></div>
         </section>
 
@@ -476,6 +524,7 @@
       var guideTitleInput = document.getElementById('guide-title-input');
       var previewGuideTitle = document.getElementById('preview-guide-title');
       var addStepBtn = document.getElementById('add-step-btn');
+      var stepTabBar = document.getElementById('step-tab-bar');
       var editorContainer = document.getElementById('editor-steps-container');
       var previewContainer = document.getElementById('preview-steps-container');
 
@@ -493,6 +542,7 @@
       var adminSubView = 'guides';
       var guidesCache = [];
       var activeGuideId = null;
+      var activeEditStepId = null;
       var stepSeq = 1;
       var annotationSeq = 1;
       var steps = [];
@@ -862,6 +912,7 @@
               s.drawMode = false;
             });
             stepSeq = steps.length + 1;
+            activeEditStepId = steps[0] ? steps[0].id : null;
             showSection('editor');
             renderWorkspace();
           });
@@ -979,10 +1030,33 @@
         syncStepPrimaryImage(step);
       }
 
-      function renderWorkspace() {
+      function renderWorkspace(options) {
+        options = options || {};
         previewGuideTitle.textContent = guideTitleInput.value.trim() || 'Untitled Guide';
         editorContainer.innerHTML = '';
         previewContainer.innerHTML = '';
+        if (stepTabBar) stepTabBar.innerHTML = '';
+
+        var activeIndex = steps.findIndex(function (s) { return s.id === activeEditStepId; });
+        if (activeIndex < 0) activeIndex = 0;
+        var currentStep = steps[activeIndex] || null;
+        if (currentStep) activeEditStepId = currentStep.id;
+
+        if (stepTabBar) {
+          steps.forEach(function (s, sIdx) {
+            var tabBtn = document.createElement('button');
+            tabBtn.type = 'button';
+            tabBtn.className = 'step-tab-btn' + (currentStep && currentStep.id === s.id ? ' active' : '');
+            tabBtn.textContent = 'Step ' + (sIdx + 1);
+            tabBtn.addEventListener('click', function () {
+              activeEditStepId = s.id;
+              renderWorkspace({ scrollToStepId: s.id });
+            });
+            stepTabBar.appendChild(tabBtn);
+          });
+        }
+
+        var stepTitleInputEl = null;
 
         steps.forEach(function (step, index) {
           syncStepPrimaryImage(step);
@@ -992,250 +1066,287 @@
           }
           var activeImg = step.images[step.activeImageIndex] || null;
 
-          var block = document.createElement('div');
-          block.className = 'step-editor-block';
+          if (currentStep && currentStep.id === step.id) {
+            var block = document.createElement('div');
+            block.className = 'step-editor-block';
 
-          var top = document.createElement('div');
-          top.style.display = 'flex'; top.style.justifyContent = 'space-between'; top.style.marginBottom = '10px';
-          top.innerHTML = '<span class="label-kicker" style="margin:0;">Step ' + (index + 1) + '</span>';
-          var rm = document.createElement('button');
-          rm.type = 'button'; rm.className = 'btn-subtle'; rm.textContent = 'Remove Step';
-          rm.disabled = steps.length <= 1;
-          rm.addEventListener('click', function () {
-            if (steps.length <= 1) return;
-            steps = steps.filter(function (s) { return s.id !== step.id; });
-            renderWorkspace();
-          });
-          top.appendChild(rm);
-          block.appendChild(top);
-
-          var tIn = document.createElement('input');
-          tIn.type = 'text'; tIn.className = 'input-control step-field';
-          tIn.value = step.title; tIn.placeholder = 'Step title...';
-          tIn.addEventListener('input', function (e) {
-            step.title = e.target.value;
-            var el = document.getElementById('pv-title-' + step.id);
-            if (el) el.textContent = step.title || 'Step ' + (index + 1);
-          });
-          block.appendChild(tIn);
-
-          var txtIn = document.createElement('textarea');
-          txtIn.className = 'textarea-control step-field';
-          txtIn.value = step.instructions; txtIn.placeholder = 'Step instructions...';
-          txtIn.addEventListener('input', function (e) {
-            step.instructions = e.target.value;
-            var el = document.getElementById('pv-text-' + step.id);
-            if (el) el.textContent = step.instructions;
-          });
-          block.appendChild(txtIn);
-
-          var fIn = document.createElement('input');
-          fIn.type = 'file'; fIn.accept = 'image/*'; fIn.multiple = true; fIn.className = 'input-control step-field';
-          var uploadStatus = document.createElement('p');
-          uploadStatus.style.fontSize = '0.78rem';
-          uploadStatus.style.color = 'var(--accent-gold)';
-          uploadStatus.style.marginBottom = '8px';
-
-          fIn.addEventListener('change', function (e) {
-            var fileList = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
-            if (!fileList.length) return;
-            var uploadedIdx = 0;
-            function uploadNext() {
-              if (uploadedIdx >= fileList.length) {
-                uploadStatus.textContent = '';
-                syncStepPrimaryImage(step);
-                step.activeImageIndex = Math.max(0, step.images.length - 1);
-                renderWorkspace();
-                return;
-              }
-              var f = fileList[uploadedIdx];
-              uploadStatus.textContent = 'Uploading screenshot ' + (uploadedIdx + 1) + ' of ' + fileList.length + ' to Google Drive...';
-              var r = new FileReader();
-              r.onload = function (ev) {
-                google.script.run
-                  .withSuccessHandler(function (driveUrl) {
-                    step.images.push({
-                      id: 'img-' + step.id + '-' + new Date().getTime() + '-' + uploadedIdx,
-                      imageSrc: driveUrl,
-                      imageName: f.name,
-                      arrows: [],
-                      markers: [],
-                      shapes: []
-                    });
-                    uploadedIdx += 1;
-                    uploadNext();
-                  })
-                  .withFailureHandler(function (err) {
-                    uploadStatus.textContent = 'Drive upload failed: ' + (err && err.message ? err.message : 'Error');
-                  })
-                  .uploadImageToDrive(ev.target.result, f.name, authToken);
-              };
-              r.readAsDataURL(f);
-            }
-            uploadNext();
-          });
-          block.appendChild(fIn);
-          block.appendChild(uploadStatus);
-
-          if (step.images.length > 0) {
-            var imgListWrap = document.createElement('div');
-            imgListWrap.style.borderTop = '1px solid var(--glass-border)';
-            imgListWrap.style.marginBottom = '10px';
-            step.images.forEach(function (imgObj, imgIdx) {
-              var rowEl = document.createElement('div');
-              rowEl.style.display = 'flex';
-              rowEl.style.alignItems = 'center';
-              rowEl.style.justifyContent = 'space-between';
-              rowEl.style.gap = '8px';
-              rowEl.style.padding = '7px 0';
-              rowEl.style.borderBottom = '1px solid var(--glass-border)';
-
-              var selBtn = document.createElement('button');
-              selBtn.type = 'button';
-              selBtn.className = 'btn-subtle';
-              selBtn.style.padding = '5px 10px';
-              selBtn.style.fontSize = '0.78rem';
-              if (step.activeImageIndex === imgIdx) {
-                selBtn.style.borderColor = 'var(--accent-gold)';
-                selBtn.style.color = 'var(--accent-gold)';
-              }
-              selBtn.textContent = 'Image ' + (imgIdx + 1) + (imgObj.imageName ? ' · ' + imgObj.imageName : '');
-              selBtn.addEventListener('click', function () {
-                step.activeImageIndex = imgIdx;
-                renderWorkspace();
-              });
-
-              var rmImgBtn = document.createElement('button');
-              rmImgBtn.type = 'button';
-              rmImgBtn.className = 'btn-subtle';
-              rmImgBtn.style.padding = '5px 10px';
-              rmImgBtn.style.fontSize = '0.78rem';
-              rmImgBtn.textContent = 'Remove';
-              rmImgBtn.addEventListener('click', function () {
-                step.images = step.images.filter(function (x) { return x.id !== imgObj.id; });
-                syncStepPrimaryImage(step);
-                if (step.activeImageIndex >= step.images.length) {
-                  step.activeImageIndex = Math.max(0, step.images.length - 1);
-                }
-                renderWorkspace();
-              });
-
-              rowEl.appendChild(selBtn);
-              rowEl.appendChild(rmImgBtn);
-              imgListWrap.appendChild(rowEl);
-            });
-            block.appendChild(imgListWrap);
-          }
-
-          /* Draw Mode Toggle */
-          if (activeImg) {
-            var drawRow = document.createElement('div');
-            drawRow.className = 'step-actions';
-
-            var drawBtn = document.createElement('button');
-            drawBtn.type = 'button';
-            drawBtn.className = 'btn-primary' + (step.drawMode ? ' active-toggle' : '');
-            drawBtn.textContent = step.drawMode
-              ? ('Drawing Image ' + (step.activeImageIndex + 1) + ': ON')
-              : ('Draw Mode: OFF' + (step.images.length > 1 ? ' (Image ' + (step.activeImageIndex + 1) + ')' : ''));
-            drawBtn.addEventListener('click', function () {
-              var next = !step.drawMode;
-              steps.forEach(function (s) { s.drawMode = false; });
-              step.drawMode = next;
+            var top = document.createElement('div');
+            top.style.display = 'flex'; top.style.justifyContent = 'space-between'; top.style.marginBottom = '10px';
+            top.innerHTML = '<span class="label-kicker" style="margin:0;">Step ' + (index + 1) + '</span>';
+            var rm = document.createElement('button');
+            rm.type = 'button'; rm.className = 'btn-subtle'; rm.textContent = 'Remove Step';
+            rm.disabled = steps.length <= 1;
+            rm.addEventListener('click', function () {
+              if (steps.length <= 1) return;
+              var rmIdx = steps.findIndex(function (s) { return s.id === step.id; });
+              steps = steps.filter(function (s) { return s.id !== step.id; });
+              var nextFocus = steps[Math.min(Math.max(rmIdx, 0), steps.length - 1)] || steps[0];
+              activeEditStepId = nextFocus ? nextFocus.id : null;
               renderWorkspace();
             });
-            drawRow.appendChild(drawBtn);
-            block.appendChild(drawRow);
+            top.appendChild(rm);
+            block.appendChild(top);
 
-            /* Forescape Radio Buttons for Annotation Tools */
-            var toolGroup = document.createElement('div');
-            toolGroup.className = 'tool-radio-group';
-            toolGroup.setAttribute('role', 'radiogroup');
-            toolGroup.setAttribute('aria-label', 'Annotation tool for Step ' + (index + 1));
+            var tIn = document.createElement('input');
+            tIn.type = 'text'; tIn.className = 'input-control step-field';
+            tIn.value = step.title; tIn.placeholder = 'Step title...';
+            tIn.addEventListener('input', function (e) {
+              step.title = e.target.value;
+              var el = document.getElementById('pv-title-' + step.id);
+              if (el) el.textContent = step.title || 'Step ' + (index + 1);
+            });
+            block.appendChild(tIn);
+            stepTitleInputEl = tIn;
 
-            TOOL_OPTIONS.forEach(function (opt) {
-              var lbl = document.createElement('label');
-              lbl.className = 'tool-radio-option';
+            var txtIn = document.createElement('textarea');
+            txtIn.className = 'textarea-control step-field';
+            txtIn.value = step.instructions; txtIn.placeholder = 'Step instructions...';
+            txtIn.addEventListener('input', function (e) {
+              step.instructions = e.target.value;
+              var el = document.getElementById('pv-text-' + step.id);
+              if (el) el.textContent = step.instructions;
+            });
+            block.appendChild(txtIn);
 
-              var radio = document.createElement('input');
-              radio.type = 'radio';
-              radio.name = 'tool-' + step.id;
-              radio.value = opt.value;
-              radio.checked = step.tool === opt.value;
-              radio.addEventListener('change', function () {
-                step.tool = opt.value;
-                steps.forEach(function (s) { s.drawMode = s.id === step.id; });
+            var fIn = document.createElement('input');
+            fIn.type = 'file'; fIn.accept = 'image/*'; fIn.multiple = true; fIn.className = 'input-control step-field';
+            var uploadStatus = document.createElement('p');
+            uploadStatus.style.fontSize = '0.78rem';
+            uploadStatus.style.color = 'var(--accent-gold)';
+            uploadStatus.style.marginBottom = '8px';
+
+            fIn.addEventListener('change', function (e) {
+              var fileList = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
+              if (!fileList.length) return;
+              var uploadedIdx = 0;
+              function uploadNext() {
+                if (uploadedIdx >= fileList.length) {
+                  uploadStatus.textContent = '';
+                  syncStepPrimaryImage(step);
+                  step.activeImageIndex = Math.max(0, step.images.length - 1);
+                  renderWorkspace();
+                  return;
+                }
+                var f = fileList[uploadedIdx];
+                uploadStatus.textContent = 'Uploading screenshot ' + (uploadedIdx + 1) + ' of ' + fileList.length + ' to Google Drive...';
+                var r = new FileReader();
+                r.onload = function (ev) {
+                  google.script.run
+                    .withSuccessHandler(function (driveUrl) {
+                      step.images.push({
+                        id: 'img-' + step.id + '-' + new Date().getTime() + '-' + uploadedIdx,
+                        imageSrc: driveUrl,
+                        imageName: f.name,
+                        arrows: [],
+                        markers: [],
+                        shapes: []
+                      });
+                      uploadedIdx += 1;
+                      uploadNext();
+                    })
+                    .withFailureHandler(function (err) {
+                      uploadStatus.textContent = 'Drive upload failed: ' + (err && err.message ? err.message : 'Error');
+                    })
+                    .uploadImageToDrive(ev.target.result, f.name, authToken);
+                };
+                r.readAsDataURL(f);
+              }
+              uploadNext();
+            });
+            block.appendChild(fIn);
+            block.appendChild(uploadStatus);
+
+            if (step.images.length > 0) {
+              var imgListWrap = document.createElement('div');
+              imgListWrap.style.borderTop = '1px solid var(--glass-border)';
+              imgListWrap.style.marginBottom = '10px';
+              step.images.forEach(function (imgObj, imgIdx) {
+                var rowEl = document.createElement('div');
+                rowEl.style.display = 'flex';
+                rowEl.style.alignItems = 'center';
+                rowEl.style.justifyContent = 'space-between';
+                rowEl.style.gap = '8px';
+                rowEl.style.padding = '7px 0';
+                rowEl.style.borderBottom = '1px solid var(--glass-border)';
+
+                var selBtn = document.createElement('button');
+                selBtn.type = 'button';
+                selBtn.className = 'btn-subtle';
+                selBtn.style.padding = '5px 10px';
+                selBtn.style.fontSize = '0.78rem';
+                if (step.activeImageIndex === imgIdx) {
+                  selBtn.style.borderColor = 'var(--accent-gold)';
+                  selBtn.style.color = 'var(--accent-gold)';
+                }
+                selBtn.textContent = 'Image ' + (imgIdx + 1) + (imgObj.imageName ? ' · ' + imgObj.imageName : '');
+                selBtn.addEventListener('click', function () {
+                  step.activeImageIndex = imgIdx;
+                  renderWorkspace();
+                });
+
+                var rmImgBtn = document.createElement('button');
+                rmImgBtn.type = 'button';
+                rmImgBtn.className = 'btn-subtle';
+                rmImgBtn.style.padding = '5px 10px';
+                rmImgBtn.style.fontSize = '0.78rem';
+                rmImgBtn.textContent = 'Remove';
+                rmImgBtn.addEventListener('click', function () {
+                  step.images = step.images.filter(function (x) { return x.id !== imgObj.id; });
+                  syncStepPrimaryImage(step);
+                  if (step.activeImageIndex >= step.images.length) {
+                    step.activeImageIndex = Math.max(0, step.images.length - 1);
+                  }
+                  renderWorkspace();
+                });
+
+                rowEl.appendChild(selBtn);
+                rowEl.appendChild(rmImgBtn);
+                imgListWrap.appendChild(rowEl);
+              });
+              block.appendChild(imgListWrap);
+            }
+
+            /* Draw Mode Toggle */
+            if (activeImg) {
+              var drawRow = document.createElement('div');
+              drawRow.className = 'step-actions';
+
+              var drawBtn = document.createElement('button');
+              drawBtn.type = 'button';
+              drawBtn.className = 'btn-primary' + (step.drawMode ? ' active-toggle' : '');
+              drawBtn.textContent = step.drawMode
+                ? ('Drawing Image ' + (step.activeImageIndex + 1) + ': ON')
+                : ('Draw Mode: OFF' + (step.images.length > 1 ? ' (Image ' + (step.activeImageIndex + 1) + ')' : ''));
+              drawBtn.addEventListener('click', function () {
+                var next = !step.drawMode;
+                steps.forEach(function (s) { s.drawMode = false; });
+                step.drawMode = next;
                 renderWorkspace();
               });
+              drawRow.appendChild(drawBtn);
+              block.appendChild(drawRow);
 
-              var span = document.createElement('span');
-              span.className = 'tool-radio-label';
-              span.textContent = opt.label;
+              /* Forescape Radio Buttons for Annotation Tools */
+              var toolGroup = document.createElement('div');
+              toolGroup.className = 'tool-radio-group';
+              toolGroup.setAttribute('role', 'radiogroup');
+              toolGroup.setAttribute('aria-label', 'Annotation tool for Step ' + (index + 1));
 
-              lbl.appendChild(radio);
-              lbl.appendChild(span);
-              toolGroup.appendChild(lbl);
-            });
-            block.appendChild(toolGroup);
+              TOOL_OPTIONS.forEach(function (opt) {
+                var lbl = document.createElement('label');
+                lbl.className = 'tool-radio-option';
 
-            /* Color Picker + Undo + Clear */
-            var act = document.createElement('div');
-            act.className = 'step-actions';
+                var radio = document.createElement('input');
+                radio.type = 'radio';
+                radio.name = 'tool-' + step.id;
+                radio.value = opt.value;
+                radio.checked = step.tool === opt.value;
+                radio.addEventListener('change', function () {
+                  step.tool = opt.value;
+                  steps.forEach(function (s) { s.drawMode = s.id === step.id; });
+                  renderWorkspace();
+                });
 
-            var colorPicker = document.createElement('input');
-            colorPicker.type = 'color';
-            colorPicker.value = step.color || getDefaultRed();
-            colorPicker.title = 'Annotation Color';
-            colorPicker.style.width = '36px'; colorPicker.style.height = '34px';
-            colorPicker.style.border = '1px solid var(--glass-border)';
-            colorPicker.style.borderRadius = 'var(--radius-md)';
-            colorPicker.style.background = 'var(--input-bg)';
-            colorPicker.style.cursor = 'pointer';
-            colorPicker.addEventListener('input', function (e) { step.color = e.target.value; });
+                var span = document.createElement('span');
+                span.className = 'tool-radio-label';
+                span.textContent = opt.label;
 
-            var undoBtn = document.createElement('button');
-            undoBtn.type = 'button'; undoBtn.className = 'btn-subtle'; undoBtn.textContent = 'Undo';
-            undoBtn.addEventListener('click', function () {
-              undoLastStepAnnotation(activeImg, step);
-              paintCanvas(
-                document.getElementById('pv-cvs-' + step.id + '-' + activeImg.id),
-                document.getElementById('pv-stg-' + step.id + '-' + activeImg.id),
-                activeImg,
-                null,
-                null
-              );
-            });
+                lbl.appendChild(radio);
+                lbl.appendChild(span);
+                toolGroup.appendChild(lbl);
+              });
+              block.appendChild(toolGroup);
 
-            var clearBtn = document.createElement('button');
-            clearBtn.type = 'button'; clearBtn.className = 'btn-subtle'; clearBtn.textContent = 'Clear';
-            clearBtn.addEventListener('click', function () {
-              activeImg.arrows = [];
-              activeImg.markers = [];
-              activeImg.shapes = [];
-              syncStepPrimaryImage(step);
-              paintCanvas(
-                document.getElementById('pv-cvs-' + step.id + '-' + activeImg.id),
-                document.getElementById('pv-stg-' + step.id + '-' + activeImg.id),
-                activeImg,
-                null,
-                null
-              );
-            });
+              /* Color Picker + Undo + Clear */
+              var act = document.createElement('div');
+              act.className = 'step-actions';
 
-            act.appendChild(colorPicker); act.appendChild(undoBtn); act.appendChild(clearBtn);
-            block.appendChild(act);
+              var colorPicker = document.createElement('input');
+              colorPicker.type = 'color';
+              colorPicker.value = step.color || getDefaultRed();
+              colorPicker.title = 'Annotation Color';
+              colorPicker.style.width = '36px'; colorPicker.style.height = '34px';
+              colorPicker.style.border = '1px solid var(--glass-border)';
+              colorPicker.style.borderRadius = 'var(--radius-md)';
+              colorPicker.style.background = 'var(--input-bg)';
+              colorPicker.style.cursor = 'pointer';
+              colorPicker.addEventListener('input', function (e) { step.color = e.target.value; });
+
+              var undoBtn = document.createElement('button');
+              undoBtn.type = 'button'; undoBtn.className = 'btn-subtle'; undoBtn.textContent = 'Undo';
+              undoBtn.addEventListener('click', function () {
+                undoLastStepAnnotation(activeImg, step);
+                paintCanvas(
+                  document.getElementById('pv-cvs-' + step.id + '-' + activeImg.id),
+                  document.getElementById('pv-stg-' + step.id + '-' + activeImg.id),
+                  activeImg,
+                  null,
+                  null
+                );
+              });
+
+              var clearBtn = document.createElement('button');
+              clearBtn.type = 'button'; clearBtn.className = 'btn-subtle'; clearBtn.textContent = 'Clear';
+              clearBtn.addEventListener('click', function () {
+                activeImg.arrows = [];
+                activeImg.markers = [];
+                activeImg.shapes = [];
+                syncStepPrimaryImage(step);
+                paintCanvas(
+                  document.getElementById('pv-cvs-' + step.id + '-' + activeImg.id),
+                  document.getElementById('pv-stg-' + step.id + '-' + activeImg.id),
+                  activeImg,
+                  null,
+                  null
+                );
+              });
+
+              act.appendChild(colorPicker); act.appendChild(undoBtn); act.appendChild(clearBtn);
+              block.appendChild(act);
+            }
+
+            editorContainer.appendChild(block);
           }
-
-          editorContainer.appendChild(block);
 
           /* Preview Item */
           var pv = document.createElement('article');
           pv.className = 'reader-step';
+          pv.id = 'pv-step-' + step.id;
+          if (currentStep && currentStep.id === step.id) {
+            pv.style.borderColor = 'var(--accent-gold)';
+          }
+          var pvHeader = document.createElement('div');
+          pvHeader.style.display = 'flex';
+          pvHeader.style.alignItems = 'center';
+          pvHeader.style.justifyContent = 'space-between';
+          pvHeader.style.gap = '10px';
+          pvHeader.style.marginBottom = '10px';
+
           var pvTitle = document.createElement('span');
           pvTitle.className = 'label-kicker';
+          pvTitle.style.margin = '0';
           pvTitle.id = 'pv-title-' + step.id;
           pvTitle.textContent = step.title || 'Step ' + (index + 1);
-          pv.appendChild(pvTitle);
+
+          var pvEditBtn = document.createElement('button');
+          pvEditBtn.type = 'button';
+          pvEditBtn.style.background = 'none';
+          pvEditBtn.style.border = 'none';
+          pvEditBtn.style.cursor = 'pointer';
+          pvEditBtn.style.font = 'inherit';
+          pvEditBtn.style.fontSize = '0.78rem';
+          pvEditBtn.style.fontWeight = '600';
+          var isEditingStep = currentStep && currentStep.id === step.id;
+          pvEditBtn.style.color = isEditingStep ? 'var(--accent-gold)' : 'var(--text-muted)';
+          pvEditBtn.textContent = isEditingStep ? 'Editing' : 'Edit Step';
+          pvEditBtn.addEventListener('click', function () {
+            activeEditStepId = step.id;
+            renderWorkspace();
+          });
+
+          pvHeader.appendChild(pvTitle);
+          pvHeader.appendChild(pvEditBtn);
+          pv.appendChild(pvHeader);
 
           if (step.images.length > 0) {
             step.images.forEach(function (imgObj, imgIdx) {
@@ -1260,6 +1371,7 @@
                 drawHereBtn.textContent = isImgActive ? 'Drawing Mode: ON' : 'Annotate This Image';
                 drawHereBtn.addEventListener('click', function () {
                   steps.forEach(function (s) { s.drawMode = false; });
+                  activeEditStepId = step.id;
                   step.activeImageIndex = imgIdx;
                   step.drawMode = !isImgActive;
                   renderWorkspace();
@@ -1329,6 +1441,20 @@
           pv.appendChild(pvTxt);
           previewContainer.appendChild(pv);
         });
+
+        if (options.scrollToStepId) {
+          var targetEl = document.getElementById('pv-step-' + options.scrollToStepId);
+          if (targetEl) {
+            requestAnimationFrame(function () {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            });
+          }
+        }
+        if (options.focusTitle && stepTitleInputEl) {
+          requestAnimationFrame(function () {
+            stepTitleInputEl.focus();
+          });
+        }
       }
 
       document.getElementById('brand-home-btn').addEventListener('click', function () {
@@ -1519,6 +1645,7 @@
           markers: [],
           shapes: []
         }];
+        activeEditStepId = 'step-1';
         showSection('editor');
         renderWorkspace();
       });
@@ -1532,8 +1659,9 @@
 
       addStepBtn.addEventListener('click', function () {
         stepSeq += 1;
+        var newId = 'step-' + stepSeq;
         steps.push({
-          id: 'step-' + stepSeq,
+          id: newId,
           title: 'Step ' + (steps.length + 1) + ': Next Action',
           instructions: '',
           images: [],
@@ -1547,7 +1675,8 @@
           markers: [],
           shapes: []
         });
-        renderWorkspace();
+        activeEditStepId = newId;
+        renderWorkspace({ scrollToStepId: newId, focusTitle: true });
       });
 
       saveGuideBtn.addEventListener('click', function () {
