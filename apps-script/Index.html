@@ -61,6 +61,14 @@
       line-height: 1.6;
     }
 
+    @media (min-width: 981px) {
+      html.editor-locked,
+      html.editor-locked body {
+        height: 100%;
+        overflow: hidden;
+      }
+    }
+
     .corp-header {
       width: 100%;
       background: var(--glass-bg);
@@ -199,7 +207,14 @@
     .reader-step { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--glass-border); }
     .reader-step:first-child { padding-top: 0; margin-top: 0; border-top: none; }
 
-    .workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
+    .workspace-toolbar {
+      position: sticky; top: 8px; z-index: 30;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+      margin-bottom: 16px; padding: 10px 16px;
+      background: var(--glass-bg); backdrop-filter: blur(var(--blur-amount));
+      -webkit-backdrop-filter: blur(var(--blur-amount));
+      border: 1px solid var(--glass-border); border-radius: var(--radius-md);
+    }
     .workspace-grid { display: grid; grid-template-columns: minmax(480px, 46%) 1fr; gap: 24px; align-items: start; }
     .step-tab-bar {
       display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto;
@@ -219,17 +234,16 @@
     .step-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
     @media (min-width: 981px) {
-      #editor-workspace .workspace-toolbar { position: sticky; top: 12px; z-index: 20; }
       #editor-workspace .workspace-grid > section:first-child {
         position: sticky;
-        top: 64px;
-        height: calc(100vh - 156px);
+        top: 68px;
+        height: calc(100vh - 160px);
         display: flex;
         flex-direction: column;
         overflow: hidden;
       }
       #editor-workspace .workspace-grid > section:last-child {
-        height: calc(100vh - 156px);
+        height: calc(100vh - 160px);
         overflow-y: auto;
       }
       #editor-steps-container {
@@ -639,7 +653,12 @@
         editorWorkspace.style.display = name === 'editor' ? 'block' : 'none';
         openLoginBtn.style.display = isLoggedIn ? 'none' : 'inline-block';
         logoutBtn.style.display = isLoggedIn ? 'inline-block' : 'none';
-        if (name === 'editor') window.scrollTo(0, 0);
+        if (name === 'editor') {
+          window.scrollTo(0, 0);
+          document.documentElement.classList.add('editor-locked');
+        } else {
+          document.documentElement.classList.remove('editor-locked');
+        }
         if (name === 'public') renderPublicPortal();
         if (name === 'admin') {
           adminGuidesView.style.display = adminSubView === 'guides' ? 'block' : 'none';
@@ -1445,15 +1464,31 @@
 
         if (options.scrollToStepId) {
           var targetEl = document.getElementById('pv-step-' + options.scrollToStepId);
-          if (targetEl) {
+          var previewPanelEl = previewContainer ? previewContainer.parentElement : null;
+          if (targetEl && previewPanelEl) {
             requestAnimationFrame(function () {
-              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              var oy = window.getComputedStyle(previewPanelEl).overflowY;
+              if (oy === 'auto' || oy === 'scroll') {
+                if (previewPanelEl.scrollHeight > previewPanelEl.clientHeight + 2) {
+                  var cRect = previewPanelEl.getBoundingClientRect();
+                  var tRect = targetEl.getBoundingClientRect();
+                  var nextTop = previewPanelEl.scrollTop + (tRect.top - cRect.top) - 20;
+                  previewPanelEl.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+                }
+                return;
+              }
+              var tRect = targetEl.getBoundingClientRect();
+              window.scrollTo({ top: Math.max(0, window.scrollY + tRect.top - 76), behavior: 'smooth' });
             });
           }
         }
         if (options.focusTitle && stepTitleInputEl) {
           requestAnimationFrame(function () {
-            stepTitleInputEl.focus();
+            try {
+              stepTitleInputEl.focus({ preventScroll: true });
+            } catch (e) {
+              stepTitleInputEl.focus();
+            }
           });
         }
       }

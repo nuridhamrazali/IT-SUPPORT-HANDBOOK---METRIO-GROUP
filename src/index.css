@@ -28,6 +28,14 @@ html {
   color-scheme: dark;
 }
 
+@media (min-width: 1024px) {
+  html.editor-locked,
+  html.editor-locked body {
+    height: 100%;
+    overflow: hidden;
+  }
+}
+
 *,
 *::before,
 *::after {

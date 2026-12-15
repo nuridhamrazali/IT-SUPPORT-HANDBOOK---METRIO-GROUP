@@ -162,6 +162,7 @@ export default function App() {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const stepTitleInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const previewPanelRef = useRef<HTMLElement | null>(null);
   const previewStepRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const selectReadingGuide = useCallback((guideId: string | null) => {
@@ -207,11 +208,18 @@ export default function App() {
   }, [refreshGuides]);
 
   useEffect(() => {
-    if (isEditorWorkspaceActive && typeof window !== 'undefined') {
+    if (typeof document === 'undefined') return;
+    if (isEditorWorkspaceActive) {
       window.scrollTo({top: 0, behavior: 'auto'});
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
+      document.documentElement.classList.add('editor-locked');
+    } else {
+      document.documentElement.classList.remove('editor-locked');
     }
+    return () => {
+      document.documentElement.classList.remove('editor-locked');
+    };
   }, [isEditorWorkspaceActive]);
 
   async function handleCopyShareLink(guideId: string | null, key: string) {
@@ -450,12 +458,31 @@ export default function App() {
     setActiveSection('admin');
   }
 
+  function scrollPreviewToStep(stepId: string) {
+    requestAnimationFrame(() => {
+      const container = previewPanelRef.current;
+      const target = previewStepRefs.current[stepId];
+      if (!container || !target) return;
+      const overflowY = window.getComputedStyle(container).overflowY;
+      if (overflowY === 'auto' || overflowY === 'scroll') {
+        if (container.scrollHeight > container.clientHeight + 2) {
+          const cRect = container.getBoundingClientRect();
+          const tRect = target.getBoundingClientRect();
+          const nextTop = container.scrollTop + (tRect.top - cRect.top) - 20;
+          container.scrollTo({top: Math.max(0, nextTop), behavior: 'smooth'});
+        }
+        return;
+      }
+      const tRect = target.getBoundingClientRect();
+      const nextWinTop = window.scrollY + tRect.top - 76;
+      window.scrollTo({top: Math.max(0, nextWinTop), behavior: 'smooth'});
+    });
+  }
+
   function handleSelectEditStep(stepId: string, scrollPreview = true) {
     setActiveEditStepId(stepId);
     if (scrollPreview) {
-      requestAnimationFrame(() => {
-        previewStepRefs.current[stepId]?.scrollIntoView({behavior: 'smooth', block: 'start'});
-      });
+      scrollPreviewToStep(stepId);
     }
   }
 
@@ -464,9 +491,9 @@ export default function App() {
     const newStep = createBlankStep(steps.length + 1);
     setSteps((prev) => [...prev, newStep]);
     setActiveEditStepId(newStep.id);
+    scrollPreviewToStep(newStep.id);
     requestAnimationFrame(() => {
-      previewStepRefs.current[newStep.id]?.scrollIntoView({behavior: 'smooth', block: 'start'});
-      stepTitleInputRef.current?.focus();
+      stepTitleInputRef.current?.focus({preventScroll: true});
     });
   }
 
@@ -1383,7 +1410,16 @@ export default function App() {
           id="editor-workspace"
           className={isEditorWorkspaceActive ? 'flex flex-col lg:flex-1 lg:min-h-0' : 'hidden'}
         >
-          <div className="flex flex-wrap items-center justify-between gap-4 mb-3.5 shrink-0">
+          <div
+            className="sticky top-2 z-30 flex flex-wrap items-center justify-between gap-4 mb-3.5 py-2.5 px-4 shrink-0"
+            style={{
+              background: 'var(--glass-bg)',
+              backdropFilter: 'blur(var(--blur-amount))',
+              WebkitBackdropFilter: 'blur(var(--blur-amount))',
+              border: '1px solid var(--glass-border)',
+              borderRadius: 'var(--radius-md)',
+            }}
+          >
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
@@ -1458,7 +1494,7 @@ export default function App() {
               : -1;
 
             return (
-              <div className="grid grid-cols-1 lg:grid-cols-[minmax(520px,46%)_1fr] gap-6 items-start lg:items-stretch lg:flex-1 lg:min-h-0">
+              <div className="grid grid-cols-1 lg:grid-cols-[minmax(440px,45%)_1fr] gap-6 items-start lg:items-stretch lg:flex-1 lg:min-h-0">
                 {/* Left: Locked Step Manager / Edit Guide */}
                 <section className="glass-panel p-5 sm:p-6 lg:h-full lg:min-h-0 lg:flex lg:flex-col lg:overflow-hidden">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5 shrink-0">
@@ -1939,7 +1975,10 @@ export default function App() {
                 </section>
 
                 {/* Right: Independently Scrollable Full Guide Preview */}
-                <section className="glass-panel p-6 sm:p-9 lg:h-full lg:min-h-0 lg:overflow-y-auto">
+                <section
+                  ref={previewPanelRef}
+                  className="glass-panel p-6 sm:p-9 lg:h-full lg:min-h-0 lg:overflow-y-auto"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
                     <p className="label-kicker">GUIDE PREVIEW</p>
                     <span className="text-xs tabular-nums" style={{color: 'var(--text-muted)'}}>
