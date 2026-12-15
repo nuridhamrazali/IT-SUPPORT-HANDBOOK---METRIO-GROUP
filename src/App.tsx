@@ -1496,33 +1496,33 @@ export default function App() {
             return (
               <div className="grid grid-cols-1 lg:grid-cols-[minmax(440px,45%)_1fr] gap-6 items-start lg:items-stretch lg:flex-1 lg:min-h-0">
                 {/* Left: Locked Step Manager / Edit Guide */}
-                <section className="glass-panel p-5 sm:p-6 lg:h-full lg:min-h-0 lg:flex lg:flex-col lg:overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5 shrink-0">
-                    <div>
-                      <p className="label-kicker mb-0.5">Step Manager</p>
+                <section className="glass-panel p-4 sm:p-5 lg:h-full lg:min-h-0 lg:flex lg:flex-col lg:overflow-hidden">
+                  <div className="flex items-center justify-between gap-3 mb-2 shrink-0">
+                    <div className="flex items-baseline gap-2.5 min-w-0">
                       <h1
-                        className="text-xl sm:text-2xl font-bold"
+                        className="text-base sm:text-lg font-bold truncate"
                         style={{color: 'var(--text-main)'}}
                       >
                         {editingGuideId ? 'Edit Guide' : 'Create New Guide'}
                       </h1>
+                      <span className="label-kicker text-[11px] shrink-0">Step Manager</span>
                     </div>
 
                     <button
                       type="button"
                       onClick={handleAddStep}
-                      className="btn-primary px-3.5 py-2 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-3.5 h-3.5" />
                       <span>Add New Step</span>
                     </button>
                   </div>
 
-                  <div className="mb-2.5 shrink-0">
+                  <div className="flex items-center gap-2.5 mb-2 shrink-0">
                     <label
                       htmlFor="overall-guide-title"
-                      className="block text-xs font-semibold mb-1"
-                      style={{color: 'var(--text-main)'}}
+                      className="text-xs font-semibold whitespace-nowrap shrink-0"
+                      style={{color: 'var(--text-muted)'}}
                     >
                       Guide Name
                     </label>
@@ -1533,25 +1533,20 @@ export default function App() {
                       value={guideTitle}
                       onChange={(e) => setGuideTitle(e.target.value)}
                       placeholder="e.g., How to Connect to Corporate VPN"
-                      className="input-field w-full px-3.5 py-2 text-sm"
+                      className="input-field flex-1 min-w-0 px-3 py-1.5 text-xs sm:text-sm"
                     />
                   </div>
 
                   {/* Step Switcher Tabs */}
                   <div
-                    className="mb-3 pb-2 border-b shrink-0"
+                    className="flex items-center gap-2 mb-2.5 pb-2 border-b shrink-0"
                     style={{borderColor: 'var(--glass-border)'}}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="label-kicker tabular-nums">
-                        Editing Step {activeStepIndex + 1} of {steps.length}
-                      </span>
-                      <span className="text-xs" style={{color: 'var(--text-muted)'}}>
-                        Click a step to edit
-                      </span>
-                    </div>
+                    <span className="label-kicker text-[11px] tabular-nums shrink-0">
+                      Step {activeStepIndex + 1}/{steps.length}
+                    </span>
                     <div
-                      className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                      className="flex items-center gap-1.5 overflow-x-auto flex-1 min-w-0"
                       role="tablist"
                       aria-label="Guide steps"
                     >
@@ -1564,7 +1559,7 @@ export default function App() {
                             role="tab"
                             aria-selected={isCurrent}
                             onClick={() => handleSelectEditStep(s.id, true)}
-                            className={`px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer tabular-nums transition-colors ${
+                            className={`px-2.5 py-1 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer tabular-nums transition-colors ${
                               isCurrent ? 'btn-primary' : 'btn-secondary'
                             }`}
                             style={
@@ -1634,9 +1629,9 @@ export default function App() {
                             onChange={(e) =>
                               handleUpdateStep(activeStep.id, {instructions: e.target.value})
                             }
-                            rows={6}
+                            rows={8}
                             placeholder="Describe what the user should do in this step..."
-                            className="input-field w-full min-h-[150px] px-3.5 py-2.5 text-sm leading-relaxed resize-y"
+                            className="input-field w-full min-h-[190px] px-3.5 py-2.5 text-sm leading-relaxed resize-y"
                           />
                         </div>
 

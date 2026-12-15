@@ -124,7 +124,7 @@
       width: 100%; padding: 10px 12px; background: var(--input-bg); color: var(--text-main);
       border: 1px solid var(--glass-border); border-radius: var(--radius-md); font: inherit; font-size: 0.92rem;
     }
-    .textarea-control { min-height: 150px; resize: vertical; }
+    .textarea-control { min-height: 190px; resize: vertical; }
     .input-control:focus, .textarea-control:focus { outline: none; border-color: var(--accent-gold); }
 
     .btn-primary {
@@ -218,7 +218,7 @@
     .workspace-grid { display: grid; grid-template-columns: minmax(480px, 46%) 1fr; gap: 24px; align-items: start; }
     .step-tab-bar {
       display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto;
-      padding: 12px 0; margin: 14px 0 6px; border-top: 1px solid var(--glass-border); border-bottom: 1px solid var(--glass-border);
+      padding: 8px 0; margin: 8px 0 4px; border-top: 1px solid var(--glass-border); border-bottom: 1px solid var(--glass-border);
     }
     .step-tab-btn {
       padding: 6px 12px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; flex-shrink: 0;
@@ -429,17 +429,19 @@
       </div>
 
       <div class="workspace-grid">
-        <section class="glass-panel">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; flex-shrink: 0;">
-            <div>
-              <span class="label-kicker">Step Manager</span>
-              <h2 style="font-size: 1.25rem;">Edit Guide</h2>
+        <section class="glass-panel" style="padding: 20px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-shrink: 0;">
+            <div style="display: flex; align-items: baseline; gap: 8px;">
+              <h2 style="font-size: 1.08rem;">Edit Guide</h2>
+              <span class="label-kicker" style="margin: 0; font-size: 0.7rem;">Step Manager</span>
             </div>
-            <button type="button" class="btn-primary" id="add-step-btn">+ Add New Step</button>
+            <button type="button" class="btn-primary" id="add-step-btn" style="padding: 7px 12px; font-size: 0.8rem;">+ Add New Step</button>
           </div>
           <div style="flex-shrink: 0;">
-            <label class="field-label" for="guide-title-input">Guide Name</label>
-            <input id="guide-title-input" type="text" class="input-control" placeholder="Enter guide title..." />
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 4px;">
+              <label class="field-label" for="guide-title-input" style="margin: 0; white-space: nowrap; font-size: 0.8rem; color: var(--text-muted);">Guide Name</label>
+              <input id="guide-title-input" type="text" class="input-control" style="padding: 7px 10px; font-size: 0.86rem;" placeholder="Enter guide title..." />
+            </div>
             <div class="step-tab-bar" id="step-tab-bar" role="tablist" aria-label="Guide steps"></div>
           </div>
           <div class="steps-editor-list" id="editor-steps-container"></div>
