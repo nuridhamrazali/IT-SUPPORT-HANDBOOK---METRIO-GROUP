@@ -71,9 +71,9 @@
     }
 
     .corp-header-inner {
-      max-width: 1360px;
+      max-width: 1680px;
       margin: 0 auto;
-      padding: 14px 24px;
+      padding: 12px 24px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -82,7 +82,7 @@
 
     .brand-group { display: flex; align-items: center; gap: 14px; cursor: pointer; background: none; border: none; color: inherit; font: inherit; }
     .company-logo {
-      width: 58px; height: 58px; border-radius: 9999px;
+      width: 54px; height: 54px; border-radius: 9999px;
       background: var(--text-main); border: 2px solid var(--accent-gold);
       box-shadow: 0 0 0 3px var(--glass-border), 0 8px 20px color-mix(in srgb, var(--bg-base) 55%, transparent);
       display: grid; place-items: center; padding: 7px; flex-shrink: 0;
@@ -96,7 +96,7 @@
     }
     .btn-header-muted:hover { color: var(--text-main); border-color: var(--accent-gold); }
 
-    .app-shell { max-width: 1360px; margin: 0 auto; padding: 32px 24px 72px; }
+    .app-shell { max-width: 1680px; margin: 0 auto; padding: 20px 24px 36px; }
     .label-kicker {
       display: block; color: var(--accent-gold); font-size: 0.75rem; font-weight: 700;
       letter-spacing: 1.2px; text-transform: uppercase; margin-bottom: 8px;
@@ -116,7 +116,7 @@
       width: 100%; padding: 10px 12px; background: var(--input-bg); color: var(--text-main);
       border: 1px solid var(--glass-border); border-radius: var(--radius-md); font: inherit; font-size: 0.92rem;
     }
-    .textarea-control { min-height: 92px; resize: vertical; }
+    .textarea-control { min-height: 150px; resize: vertical; }
     .input-control:focus, .textarea-control:focus { outline: none; border-color: var(--accent-gold); }
 
     .btn-primary {
@@ -200,7 +200,7 @@
     .reader-step:first-child { padding-top: 0; margin-top: 0; border-top: none; }
 
     .workspace-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
-    .workspace-grid { display: grid; grid-template-columns: minmax(340px, 460px) 1fr; gap: 24px; align-items: start; }
+    .workspace-grid { display: grid; grid-template-columns: minmax(480px, 46%) 1fr; gap: 24px; align-items: start; }
     .step-tab-bar {
       display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto;
       padding: 12px 0; margin: 14px 0 6px; border-top: 1px solid var(--glass-border); border-bottom: 1px solid var(--glass-border);
@@ -214,7 +214,7 @@
       background: var(--brand-green); border-color: var(--accent-gold); color: var(--text-main);
     }
     .steps-editor-list { display: flex; flex-direction: column; gap: 18px; margin-top: 12px; }
-    .step-editor-block { padding: 18px; background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: var(--radius-md); }
+    .step-editor-block { padding: 22px; background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: var(--radius-md); }
     .step-field { margin-bottom: 12px; }
     .step-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 
@@ -223,13 +223,13 @@
       #editor-workspace .workspace-grid > section:first-child {
         position: sticky;
         top: 64px;
-        height: calc(100vh - 180px);
+        height: calc(100vh - 156px);
         display: flex;
         flex-direction: column;
         overflow: hidden;
       }
       #editor-workspace .workspace-grid > section:last-child {
-        height: calc(100vh - 180px);
+        height: calc(100vh - 156px);
         overflow-y: auto;
       }
       #editor-steps-container {
@@ -639,6 +639,7 @@
         editorWorkspace.style.display = name === 'editor' ? 'block' : 'none';
         openLoginBtn.style.display = isLoggedIn ? 'none' : 'inline-block';
         logoutBtn.style.display = isLoggedIn ? 'inline-block' : 'none';
+        if (name === 'editor') window.scrollTo(0, 0);
         if (name === 'public') renderPublicPortal();
         if (name === 'admin') {
           adminGuidesView.style.display = adminSubView === 'guides' ? 'block' : 'none';

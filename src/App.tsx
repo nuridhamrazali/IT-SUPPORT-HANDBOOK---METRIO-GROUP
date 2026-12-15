@@ -200,9 +200,19 @@ export default function App() {
     }
   }, [selectReadingGuide]);
 
+  const isEditorWorkspaceActive = isAdmin && activeSection === 'editor';
+
   useEffect(() => {
     void refreshGuides();
   }, [refreshGuides]);
+
+  useEffect(() => {
+    if (isEditorWorkspaceActive && typeof window !== 'undefined') {
+      window.scrollTo({top: 0, behavior: 'auto'});
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
+  }, [isEditorWorkspaceActive]);
 
   async function handleCopyShareLink(guideId: string | null, key: string) {
     const shareUrl = buildShareablePortalUrl(guideId);
@@ -692,8 +702,6 @@ export default function App() {
     );
   }
 
-  const isEditorWorkspaceActive = isAdmin && activeSection === 'editor';
-
   return (
     <div
       className={`relative w-full flex flex-col ${
@@ -735,7 +743,11 @@ export default function App() {
           color: 'var(--text-main)',
         }}
       >
-        <div className="max-w-[1360px] mx-auto px-4 sm:px-8 py-3.5 flex items-center justify-between gap-6">
+        <div
+          className={`mx-auto px-4 sm:px-8 flex items-center justify-between gap-6 ${
+            isEditorWorkspaceActive ? 'max-w-[1680px] py-2.5' : 'max-w-[1360px] py-3.5'
+          }`}
+        >
           <button
             type="button"
             onClick={() => {
@@ -850,10 +862,10 @@ export default function App() {
 
       {/* Main Content Container */}
       <main
-        className={`relative z-10 max-w-[1360px] w-full mx-auto px-4 sm:px-8 flex-1 ${
+        className={`relative z-10 w-full mx-auto px-4 sm:px-8 flex-1 ${
           isEditorWorkspaceActive
-            ? 'pt-5 pb-6 lg:min-h-0 lg:flex lg:flex-col'
-            : 'pt-8 pb-20'
+            ? 'max-w-[1680px] pt-4 pb-4 lg:min-h-0 lg:flex lg:flex-col'
+            : 'max-w-[1360px] pt-8 pb-20'
         }`}
       >
         {/* SECTION 1: PUBLIC PORTAL (#public-portal) */}
@@ -1371,7 +1383,7 @@ export default function App() {
           id="editor-workspace"
           className={isEditorWorkspaceActive ? 'flex flex-col lg:flex-1 lg:min-h-0' : 'hidden'}
         >
-          <div className="flex flex-wrap items-center justify-between gap-4 mb-4 shrink-0">
+          <div className="flex flex-wrap items-center justify-between gap-4 mb-3.5 shrink-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
@@ -1446,12 +1458,12 @@ export default function App() {
               : -1;
 
             return (
-              <div className="grid grid-cols-1 lg:grid-cols-[460px_1fr] gap-6 items-start lg:items-stretch lg:flex-1 lg:min-h-0">
+              <div className="grid grid-cols-1 lg:grid-cols-[minmax(520px,46%)_1fr] gap-6 items-start lg:items-stretch lg:flex-1 lg:min-h-0">
                 {/* Left: Locked Step Manager / Edit Guide */}
-                <section className="glass-panel p-6 sm:p-7 lg:h-full lg:min-h-0 lg:flex lg:flex-col lg:overflow-hidden">
-                  <div className="flex flex-wrap items-start justify-between gap-4 mb-4 shrink-0">
+                <section className="glass-panel p-5 sm:p-6 lg:h-full lg:min-h-0 lg:flex lg:flex-col lg:overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5 shrink-0">
                     <div>
-                      <p className="label-kicker mb-1">Step Manager</p>
+                      <p className="label-kicker mb-0.5">Step Manager</p>
                       <h1
                         className="text-xl sm:text-2xl font-bold"
                         style={{color: 'var(--text-main)'}}
@@ -1470,10 +1482,10 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="mb-4 shrink-0">
+                  <div className="mb-2.5 shrink-0">
                     <label
                       htmlFor="overall-guide-title"
-                      className="block text-sm font-semibold mb-1.5"
+                      className="block text-xs font-semibold mb-1"
                       style={{color: 'var(--text-main)'}}
                     >
                       Guide Name
@@ -1485,16 +1497,16 @@ export default function App() {
                       value={guideTitle}
                       onChange={(e) => setGuideTitle(e.target.value)}
                       placeholder="e.g., How to Connect to Corporate VPN"
-                      className="input-field w-full px-3.5 py-2.5 text-sm"
+                      className="input-field w-full px-3.5 py-2 text-sm"
                     />
                   </div>
 
                   {/* Step Switcher Tabs */}
                   <div
-                    className="mb-4 pb-3 border-b shrink-0"
+                    className="mb-3 pb-2 border-b shrink-0"
                     style={{borderColor: 'var(--glass-border)'}}
                   >
-                    <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
                       <span className="label-kicker tabular-nums">
                         Editing Step {activeStepIndex + 1} of {steps.length}
                       </span>
@@ -1503,7 +1515,7 @@ export default function App() {
                       </span>
                     </div>
                     <div
-                      className="flex items-center gap-1.5 overflow-x-auto pb-1"
+                      className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
                       role="tablist"
                       aria-label="Guide steps"
                     >
@@ -1535,7 +1547,7 @@ export default function App() {
                   {/* Active Step Editor Form (Scrolls internally only if single step exceeds viewport) */}
                   {activeStep && (
                     <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
-                      <div className="callout-box p-4 sm:p-5 space-y-3.5">
+                      <div className="callout-box p-4 sm:p-5 space-y-3.5 min-h-full">
                         <div className="flex items-center justify-between gap-3">
                           <span className="label-kicker tabular-nums">
                             Step {activeStepIndex + 1}
@@ -1568,7 +1580,7 @@ export default function App() {
                               handleUpdateStep(activeStep.id, {title: e.target.value})
                             }
                             placeholder={`Step ${activeStepIndex + 1}: Action title...`}
-                            className="input-field w-full px-3 py-2 text-sm"
+                            className="input-field w-full px-3.5 py-2.5 text-sm sm:text-base"
                           />
                         </div>
 
@@ -1586,9 +1598,9 @@ export default function App() {
                             onChange={(e) =>
                               handleUpdateStep(activeStep.id, {instructions: e.target.value})
                             }
-                            rows={3}
+                            rows={6}
                             placeholder="Describe what the user should do in this step..."
-                            className="input-field w-full px-3 py-2 text-sm leading-relaxed resize-y"
+                            className="input-field w-full min-h-[150px] px-3.5 py-2.5 text-sm leading-relaxed resize-y"
                           />
                         </div>
 
