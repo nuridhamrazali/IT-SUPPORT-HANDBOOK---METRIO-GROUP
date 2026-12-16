@@ -26,6 +26,7 @@ import {AdminSettingsPanel} from './components/AdminSettingsPanel';
 import {ExportHtmlModal} from './components/ExportHtmlModal';
 import {
   CanvasTool,
+  compressDataUrlForDrive,
   NormalizedArrow,
   NormalizedMarker,
   NormalizedShape,
@@ -108,11 +109,12 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function buildAnnotatedFileName(imageName: string): string {
+function buildAnnotatedFileName(imageName: string, dataUrl?: string): string {
   const clean = (imageName || 'screenshot').trim() || 'screenshot';
   const dotIdx = clean.lastIndexOf('.');
   const base = dotIdx > 0 ? clean.slice(0, dotIdx) : clean;
-  return `${base}-annotated.png`;
+  const ext = dataUrl && dataUrl.startsWith('data:image/jpeg') ? 'jpg' : 'png';
+  return `${base}-annotated.${ext}`;
 }
 
 export default function App() {
@@ -441,6 +443,7 @@ export default function App() {
     setSaveFeedback(null);
     try {
       let annotatedUploadsCount = 0;
+      let needsCodeGsUpdateForOldImage = false;
       const packagedSteps: GuideStep[] = [];
 
       for (let idx = 0; idx < steps.length; idx += 1) {
@@ -451,31 +454,41 @@ export default function App() {
         for (const img of imgs) {
           const signature = getAnnotationSignature(img);
           if (signature && img.annotationSignature !== signature) {
-            const annotatedDataUrl = await renderAnnotatedImageToDataUrl({
-              imageSrc: img.imageSrc,
-              arrows: img.arrows,
-              markers: img.markers,
-              shapes: img.shapes,
-              resolveBaseDataUrl: async (src) =>
-                rawDataUrlCacheRef.current[src] ||
-                (await getImageBase64FromDrive(src, authUser.token)),
-            });
-            const uploadedAnnotatedUrl = await uploadImageToDrive(
-              annotatedDataUrl,
-              buildAnnotatedFileName(img.imageName),
-              authUser.token,
-            );
-            if (img.annotatedImageSrc && img.annotatedImageSrc !== uploadedAnnotatedUrl) {
-              void trashDriveImage(img.annotatedImageSrc, authUser.token);
+            try {
+              const annotatedDataUrl = await renderAnnotatedImageToDataUrl({
+                imageSrc: img.imageSrc,
+                arrows: img.arrows,
+                markers: img.markers,
+                shapes: img.shapes,
+                resolveBaseDataUrl: async (src) =>
+                  rawDataUrlCacheRef.current[src] ||
+                  (await getImageBase64FromDrive(src, authUser.token)),
+              });
+              const uploadedAnnotatedUrl = await uploadImageToDrive(
+                annotatedDataUrl,
+                buildAnnotatedFileName(img.imageName, annotatedDataUrl),
+                authUser.token,
+              );
+              if (img.annotatedImageSrc && img.annotatedImageSrc !== uploadedAnnotatedUrl) {
+                await trashDriveImage(img.annotatedImageSrc, authUser.token);
+              }
+              annotatedUploadsCount += 1;
+              updatedImages.push({
+                ...img,
+                annotatedImageSrc: uploadedAnnotatedUrl,
+                annotationSignature: signature,
+              });
+            } catch (flattenErr) {
+              const msg = flattenErr instanceof Error ? flattenErr.message : '';
+              if (msg.includes('DRIVE_SOURCE_UNAVAILABLE')) {
+                needsCodeGsUpdateForOldImage = true;
+                updatedImages.push(img);
+              } else {
+                throw flattenErr;
+              }
             }
-            annotatedUploadsCount += 1;
-            updatedImages.push({
-              ...img,
-              annotatedImageSrc: uploadedAnnotatedUrl,
-              annotationSignature: signature,
-            });
           } else if (!signature && img.annotatedImageSrc) {
-            void trashDriveImage(img.annotatedImageSrc, authUser.token);
+            await trashDriveImage(img.annotatedImageSrc, authUser.token);
             updatedImages.push({
               ...img,
               annotatedImageSrc: undefined,
@@ -499,14 +512,16 @@ export default function App() {
       setSaveFeedback({
         type: 'ok',
         text: isAppsScriptHosted()
-          ? annotatedUploadsCount > 0
-            ? 'Saved to Google Sheets & edited image(s) saved to Drive'
-            : 'Saved to Google Sheets'
+          ? needsCodeGsUpdateForOldImage
+            ? 'Saved to Google Sheets (re-deploy Code.gs to also export edited copies of older Drive images)'
+            : annotatedUploadsCount > 0
+              ? 'Saved to Google Sheets & edited image(s) saved to Drive'
+              : 'Saved to Google Sheets'
           : 'Saved in browser preview only — connect Apps Script URL in Settings before sharing links',
       });
       setTimeout(() => {
         setSaveFeedback((curr) => (curr?.type === 'ok' ? null : curr));
-      }, 3400);
+      }, 4200);
     } catch (err) {
       setSaveFeedback({
         type: 'err',
@@ -593,7 +608,8 @@ export default function App() {
       const addedImages: StepImage[] = [];
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i];
-        const dataUrl = await readFileAsDataUrl(file);
+        const rawDataUrl = await readFileAsDataUrl(file);
+        const dataUrl = await compressDataUrlForDrive(rawDataUrl);
         const driveOrPreviewUrl = await uploadImageToDrive(
           dataUrl,
           file.name,

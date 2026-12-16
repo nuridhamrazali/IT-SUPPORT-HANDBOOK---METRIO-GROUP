@@ -296,9 +296,14 @@ async function parseAppsScriptResponse<T>(response: Response): Promise<T> {
   }
 }
 
-function formatRemoteNetworkError(err: unknown): Error {
+function formatRemoteNetworkError(err: unknown, action?: string, bodySize?: number): Error {
   const msg = err instanceof Error ? err.message : String(err);
   if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+    if (action === 'uploadImage' || (bodySize && bodySize > 1_500_000)) {
+      return new Error(
+        'Image upload to Google Drive was rejected due to payload size or network interruption. Try a smaller screenshot or retry saving.',
+      );
+    }
     return new Error(
       'Blocked or unreachable from browser (CORS/network). Verify your Apps Script Web App is deployed with "Execute as: Me" and "Who has access: Anyone" (not "Only myself" or "Anyone within organization"), and uses the /exec URL.',
     );
@@ -323,7 +328,7 @@ export async function testSyncConnection(url: string): Promise<{ok: boolean; ser
     }
     return json;
   } catch (err) {
-    throw formatRemoteNetworkError(err);
+    throw formatRemoteNetworkError(err, 'health');
   }
 }
 
@@ -331,13 +336,14 @@ async function callRemotePost<T>(action: string, payload: Record<string, unknown
   if (!runtimeEndpointUrl) {
     throw new Error('Apps Script Web App URL is not configured.');
   }
+  const bodyStr = JSON.stringify({action, ...payload});
   try {
     const response = await fetch(runtimeEndpointUrl, {
       method: 'POST',
       redirect: 'follow',
       // Use text/plain to keep CORS a simple request (Apps Script does not serve OPTIONS preflight)
       headers: {'Content-Type': 'text/plain;charset=utf-8'},
-      body: JSON.stringify({action, ...payload}),
+      body: bodyStr,
     });
     const json = await parseAppsScriptResponse<{ok: boolean; data?: T; error?: string}>(response);
     if (!json.ok) {
@@ -345,7 +351,7 @@ async function callRemotePost<T>(action: string, payload: Record<string, unknown
     }
     return json.data as T;
   } catch (err) {
-    throw formatRemoteNetworkError(err);
+    throw formatRemoteNetworkError(err, action, bodyStr.length);
   }
 }
 

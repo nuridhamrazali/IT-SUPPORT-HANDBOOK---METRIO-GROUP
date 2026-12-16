@@ -573,11 +573,12 @@
         return JSON.stringify({ arrows: arrows, markers: markers, shapes: shapes });
       }
 
-      function buildAnnotatedFileName(name) {
+      function buildAnnotatedFileName(name, dataUrl) {
         var clean = String(name || 'screenshot').trim() || 'screenshot';
         var dot = clean.lastIndexOf('.');
         var base = dot > 0 ? clean.slice(0, dot) : clean;
-        return base + '-annotated.png';
+        var ext = dataUrl && String(dataUrl).indexOf('data:image/jpeg') === 0 ? 'jpg' : 'png';
+        return base + '-annotated.' + ext;
       }
 
       function normalizeStepImages(step) {
@@ -1788,6 +1789,27 @@
         renderWorkspace({ scrollToStepId: newId, focusTitle: true });
       });
 
+      function encodeCanvasCompact(cvs) {
+        var pngUrl = cvs.toDataURL('image/png');
+        if (pngUrl.length <= 750000) return pngUrl;
+        var opaque = document.createElement('canvas');
+        opaque.width = cvs.width;
+        opaque.height = cvs.height;
+        var octx = opaque.getContext('2d');
+        if (octx) {
+          octx.fillStyle = '#0f1f17';
+          octx.fillRect(0, 0, opaque.width, opaque.height);
+          octx.drawImage(cvs, 0, 0);
+        }
+        var srcCvs = octx ? opaque : cvs;
+        var qualities = [0.86, 0.76, 0.66];
+        for (var q = 0; q < qualities.length; q++) {
+          var jpg = srcCvs.toDataURL('image/jpeg', qualities[q]);
+          if (jpg.length <= 1100000) return jpg;
+        }
+        return srcCvs.toDataURL('image/jpeg', 0.66);
+      }
+
       function exportAnnotatedDataUrl(imgObj, onSuccess, onError) {
         function renderFromDataUrl(safeSrc) {
           var imgEl = new Image();
@@ -1795,7 +1817,7 @@
             try {
               var natW = imgEl.naturalWidth || 1600;
               var natH = imgEl.naturalHeight || 900;
-              var maxDim = 2200;
+              var maxDim = 1600;
               var scale = Math.min(1, maxDim / Math.max(natW, natH));
               var outW = Math.max(1, Math.round(natW * scale));
               var outH = Math.max(1, Math.round(natH * scale));
@@ -1807,7 +1829,7 @@
               (imgObj.shapes || []).forEach(function (sh) { drawShape(ctx, outW, outH, sh); });
               (imgObj.arrows || []).forEach(function (ar) { drawArrow(ctx, outW, outH, ar); });
               (imgObj.markers || []).forEach(function (mk) { drawMarker(ctx, outW, outH, mk); });
-              onSuccess(cvs.toDataURL('image/png'));
+              onSuccess(encodeCanvasCompact(cvs));
             } catch (ex) {
               onError(ex);
             }
@@ -1913,7 +1935,7 @@
                   saveGuideBtn.disabled = false;
                   saveStatus.textContent = 'Drive upload failed: ' + (err && err.message ? err.message : 'Apps Script error');
                 })
-                .uploadImageToDrive(annotatedDataUrl, buildAnnotatedFileName(task.imgObj.imageName), authToken);
+                .uploadImageToDrive(annotatedDataUrl, buildAnnotatedFileName(task.imgObj.imageName, annotatedDataUrl), authToken);
             },
             function (err) {
               saveGuideBtn.disabled = false;

@@ -200,6 +200,64 @@ function loadImageElement(src: string, useCors: boolean): Promise<HTMLImageEleme
   });
 }
 
+function encodeCanvasCompact(canvas: HTMLCanvasElement, maxDataUrlLen = 1_100_000): string {
+  const pngUrl = canvas.toDataURL('image/png');
+  if (pngUrl.length <= Math.min(maxDataUrlLen, 750_000)) {
+    return pngUrl;
+  }
+
+  // Paint onto an opaque background before JPEG encoding so transparent edges never turn black
+  const opaque = document.createElement('canvas');
+  opaque.width = canvas.width;
+  opaque.height = canvas.height;
+  const octx = opaque.getContext('2d');
+  if (octx) {
+    octx.fillStyle = '#0f1f17';
+    octx.fillRect(0, 0, opaque.width, opaque.height);
+    octx.drawImage(canvas, 0, 0);
+  }
+  const sourceCanvas = octx ? opaque : canvas;
+
+  for (const quality of [0.86, 0.76, 0.66]) {
+    const jpgUrl = sourceCanvas.toDataURL('image/jpeg', quality);
+    if (jpgUrl.length <= maxDataUrlLen) {
+      return jpgUrl;
+    }
+  }
+
+  // Final size-reduction pass for extremely detailed 4K screenshots
+  const downCanvas = document.createElement('canvas');
+  const scale = Math.min(1, 1200 / Math.max(sourceCanvas.width, sourceCanvas.height));
+  downCanvas.width = Math.max(1, Math.round(sourceCanvas.width * scale));
+  downCanvas.height = Math.max(1, Math.round(sourceCanvas.height * scale));
+  const dctx = downCanvas.getContext('2d');
+  if (dctx) {
+    dctx.drawImage(sourceCanvas, 0, 0, downCanvas.width, downCanvas.height);
+    return downCanvas.toDataURL('image/jpeg', 0.74);
+  }
+  return sourceCanvas.toDataURL('image/jpeg', 0.66);
+}
+
+export async function compressDataUrlForDrive(dataUrl: string): Promise<string> {
+  if (!dataUrl.startsWith('data:image/') || dataUrl.length <= 950_000) {
+    return dataUrl;
+  }
+  const imgEl = await loadImageElement(dataUrl, false);
+  const natW = imgEl.naturalWidth || 1600;
+  const natH = imgEl.naturalHeight || 900;
+  const maxDim = 1600;
+  const scale = Math.min(1, maxDim / Math.max(natW, natH));
+  const outW = Math.max(1, Math.round(natW * scale));
+  const outH = Math.max(1, Math.round(natH * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+  ctx.drawImage(imgEl, 0, 0, outW, outH);
+  return encodeCanvasCompact(canvas);
+}
+
 export async function renderAnnotatedImageToDataUrl(params: {
   imageSrc: string;
   arrows: NormalizedArrow[];
@@ -223,7 +281,7 @@ export async function renderAnnotatedImageToDataUrl(params: {
   const drawAndExport = (imgEl: HTMLImageElement): string => {
     const natW = imgEl.naturalWidth || 1600;
     const natH = imgEl.naturalHeight || 900;
-    const maxDim = 2200;
+    const maxDim = 1600;
     const scale = Math.min(1, maxDim / Math.max(natW, natH));
     const outW = Math.max(1, Math.round(natW * scale));
     const outH = Math.max(1, Math.round(natH * scale));
@@ -252,7 +310,7 @@ export async function renderAnnotatedImageToDataUrl(params: {
       drawMarker(ctx, outW, outH, marker, defaultArrowColor, textMain);
     }
 
-    return canvas.toDataURL('image/png');
+    return encodeCanvasCompact(canvas);
   };
 
   if (loadedImg) {
@@ -272,7 +330,7 @@ export async function renderAnnotatedImageToDataUrl(params: {
   }
 
   throw new Error(
-    'Unable to read the original image bytes from Google Drive. Make sure the latest Code.gs is deployed in Apps Script.',
+    'DRIVE_SOURCE_UNAVAILABLE: Unable to read the original image from Google Drive. Re-deploy Code.gs to enable re-flattening older Drive images.',
   );
 }
 
