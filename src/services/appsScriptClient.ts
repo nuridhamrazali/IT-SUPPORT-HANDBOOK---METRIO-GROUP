@@ -51,6 +51,8 @@ interface GoogleScriptRunBuilder {
   saveGuide: (guideId: string | null, title: string, jsonData: string, token: string) => void;
   deleteGuide: (guideId: string, token: string) => void;
   uploadImageToDrive: (base64Data: string, fileName: string, token: string) => void;
+  getImageBase64?: (imageUrl: string, token: string) => void;
+  trashDriveFile?: (fileUrl: string, token: string) => void;
   changePassword: (currentPassword: string, newPassword: string, token: string) => void;
   listUsers: (token: string) => void;
   createEditor: (username: string, password: string, role: UserRole, token: string) => void;
@@ -534,6 +536,54 @@ export async function uploadImageToDrive(
 
   requireMemorySession(token);
   return base64Data;
+}
+
+export async function getImageBase64FromDrive(
+  imageUrl: string,
+  token: string,
+): Promise<string | null> {
+  if (hasAppsScriptRuntime()) {
+    const runner = window.google?.script?.run;
+    if (!runner || typeof runner.getImageBase64 !== 'function') {
+      return null;
+    }
+    return new Promise((resolve) => {
+      runner
+        .withSuccessHandler<string>((dataUrl) => resolve(dataUrl || null))
+        .withFailureHandler(() => resolve(null))
+        .getImageBase64!(imageUrl, token);
+    });
+  }
+
+  if (runtimeEndpointUrl) {
+    try {
+      return await callRemotePost<string>('getImageBase64', {imageUrl, token});
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+export async function trashDriveImage(fileUrl: string, token: string): Promise<void> {
+  if (!fileUrl) return;
+  if (hasAppsScriptRuntime()) {
+    const runner = window.google?.script?.run;
+    if (!runner || typeof runner.trashDriveFile !== 'function') {
+      return;
+    }
+    return new Promise((resolve) => {
+      runner
+        .withSuccessHandler(() => resolve())
+        .withFailureHandler(() => resolve())
+        .trashDriveFile!(fileUrl, token);
+    });
+  }
+
+  if (runtimeEndpointUrl) {
+    await callRemotePost('trashDriveFile', {fileUrl, token}).catch(() => undefined);
+  }
 }
 
 export async function changeOwnPassword(

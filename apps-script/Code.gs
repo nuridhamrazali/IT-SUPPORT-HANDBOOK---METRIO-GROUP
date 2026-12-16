@@ -117,6 +117,10 @@ function doPost(e) {
         return jsonOut_({ ok: true, data: deleteGuide(body.guideId, token) });
       case 'uploadImage':
         return jsonOut_({ ok: true, data: uploadImageToDrive(body.base64Data, body.fileName, token) });
+      case 'getImageBase64':
+        return jsonOut_({ ok: true, data: getImageBase64(body.imageUrl, token) });
+      case 'trashDriveFile':
+        return jsonOut_({ ok: true, data: trashDriveFile(body.fileUrl, token) });
       case 'changePassword':
         return jsonOut_({ ok: true, data: changePassword(body.currentPassword, body.newPassword, token) });
       case 'listUsers':
@@ -554,6 +558,60 @@ function uploadImageToDrive(base64Data, fileName, token) {
   file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
 
   return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w2000';
+}
+
+function extractDriveFileId_(rawUrl) {
+  var str = String(rawUrl || '').trim();
+  if (!str) return '';
+  var idParam = str.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (idParam && idParam[1]) return idParam[1];
+  var pathMatch = str.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (pathMatch && pathMatch[1]) return pathMatch[1];
+  return '';
+}
+
+/**
+ * 5b. Read a Drive image as a data URI for CORS-free client annotation flattening.
+ */
+function getImageBase64(imageUrl, token) {
+  requireAuth_(token);
+  var fileId = extractDriveFileId_(imageUrl);
+  if (!fileId) {
+    throw new Error('Invalid Google Drive image URL.');
+  }
+  var file = DriveApp.getFileById(fileId);
+  var blob = file.getBlob();
+  var mimeType = blob.getContentType() || 'image/png';
+  return 'data:' + mimeType + ';base64,' + Utilities.base64Encode(blob.getBytes());
+}
+
+/**
+ * 5c. Move an outdated annotated screenshot copy inside the screenshots folder to Trash.
+ */
+function trashDriveFile(fileUrl, token) {
+  requireAuth_(token);
+  var fileId = extractDriveFileId_(fileUrl);
+  if (!fileId) return { success: false };
+  try {
+    var folder = ensureDriveFolder_();
+    var folderId = folder.getId();
+    var file = DriveApp.getFileById(fileId);
+    var parents = file.getParents();
+    var inScreenshotsFolder = false;
+    while (parents.hasNext()) {
+      if (parents.next().getId() === folderId) {
+        inScreenshotsFolder = true;
+        break;
+      }
+    }
+    if (!inScreenshotsFolder) {
+      return { success: false };
+    }
+    file.setTrashed(true);
+    return { success: true, id: fileId };
+  } catch (ignore) {
+    return { success: false };
+  }
 }
 
 /**

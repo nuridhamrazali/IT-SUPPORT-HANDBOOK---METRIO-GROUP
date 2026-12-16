@@ -563,6 +563,22 @@
       var annotationSeq = 1;
       var steps = [];
       var activeDrag = null;
+      var rawDataUrlCache = {};
+
+      function getAnnotationSignature(img) {
+        var arrows = Array.isArray(img && img.arrows) ? img.arrows : [];
+        var markers = Array.isArray(img && img.markers) ? img.markers : [];
+        var shapes = Array.isArray(img && img.shapes) ? img.shapes : [];
+        if (!arrows.length && !markers.length && !shapes.length) return '';
+        return JSON.stringify({ arrows: arrows, markers: markers, shapes: shapes });
+      }
+
+      function buildAnnotatedFileName(name) {
+        var clean = String(name || 'screenshot').trim() || 'screenshot';
+        var dot = clean.lastIndexOf('.');
+        var base = dot > 0 ? clean.slice(0, dot) : clean;
+        return base + '-annotated.png';
+      }
 
       function normalizeStepImages(step) {
         if (Array.isArray(step.images)) {
@@ -572,7 +588,10 @@
               return {
                 id: img.id || (step.id + '-img-' + idx),
                 imageSrc: img.imageSrc,
+                annotatedImageSrc: img.annotatedImageSrc || '',
+                annotationSignature: img.annotationSignature || '',
                 imageName: img.imageName || ('screenshot-' + (idx + 1) + '.png'),
+                instructions: typeof img.instructions === 'string' ? img.instructions : '',
                 arrows: Array.isArray(img.arrows) ? img.arrows : [],
                 markers: Array.isArray(img.markers) ? img.markers : [],
                 shapes: Array.isArray(img.shapes) ? img.shapes : []
@@ -584,6 +603,7 @@
             id: step.id + '-img-0',
             imageSrc: step.imageSrc,
             imageName: step.imageName || 'screenshot.png',
+            instructions: '',
             arrows: Array.isArray(step.arrows) ? step.arrows : [],
             markers: Array.isArray(step.markers) ? step.markers : [],
             shapes: Array.isArray(step.shapes) ? step.shapes : []
@@ -681,6 +701,7 @@
       function drawShape(ctx, w, h, s) {
         var x1 = s.x1 * w, y1 = s.y1 * h, x2 = s.x2 * w, y2 = s.y2 * h;
         var color = s.color || getDefaultRed();
+        var sw = Math.max(3, Math.round(Math.min(w, h) * 0.005));
 
         if (s.type === 'square') {
           var left = Math.min(x1, x2);
@@ -691,7 +712,7 @@
 
           ctx.save();
           ctx.strokeStyle = color;
-          ctx.lineWidth = 3;
+          ctx.lineWidth = sw;
           ctx.lineJoin = 'round';
           ctx.strokeRect(left, top, rectW, rectH);
           ctx.restore();
@@ -703,7 +724,7 @@
 
         ctx.save();
         ctx.strokeStyle = color;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = sw;
         ctx.beginPath();
         ctx.arc(x1, y1, radius, 0, Math.PI * 2);
         ctx.stroke();
@@ -889,12 +910,23 @@
             img.addEventListener('load', function () { paintCanvas(cvs, stage, imgObj, null, null); });
             stage.appendChild(img); stage.appendChild(cvs);
             wrap.appendChild(stage);
+            if (imgObj.instructions && String(imgObj.instructions).trim()) {
+              var imgP = document.createElement('p');
+              imgP.style.color = 'var(--text-muted)';
+              imgP.style.whiteSpace = 'pre-wrap';
+              imgP.style.marginTop = '8px';
+              imgP.style.marginBottom = '12px';
+              imgP.textContent = imgObj.instructions;
+              wrap.appendChild(imgP);
+            }
             requestAnimationFrame(function () { paintCanvas(cvs, stage, imgObj, null, null); });
           });
-          var p = document.createElement('p');
-          p.style.color = 'var(--text-muted)'; p.style.whiteSpace = 'pre-wrap';
-          p.textContent = step.instructions || '';
-          wrap.appendChild(p);
+          if (step.instructions && String(step.instructions).trim()) {
+            var p = document.createElement('p');
+            p.style.color = 'var(--text-muted)'; p.style.whiteSpace = 'pre-wrap';
+            p.textContent = step.instructions || '';
+            wrap.appendChild(p);
+          }
           readerSteps.appendChild(wrap);
         });
       }
@@ -1155,10 +1187,12 @@
                 r.onload = function (ev) {
                   google.script.run
                     .withSuccessHandler(function (driveUrl) {
+                      rawDataUrlCache[driveUrl] = ev.target.result;
                       step.images.push({
                         id: 'img-' + step.id + '-' + new Date().getTime() + '-' + uploadedIdx,
                         imageSrc: driveUrl,
                         imageName: f.name,
+                        instructions: '',
                         arrows: [],
                         markers: [],
                         shapes: []
@@ -1228,8 +1262,36 @@
               block.appendChild(imgListWrap);
             }
 
-            /* Draw Mode Toggle */
+            /* Per-Screenshot Instructions + Draw Mode Toggle */
             if (activeImg) {
+              var imgInstLabel = document.createElement('label');
+              imgInstLabel.style.display = 'block';
+              imgInstLabel.style.fontSize = '0.78rem';
+              imgInstLabel.style.fontWeight = '600';
+              imgInstLabel.style.color = 'var(--text-main)';
+              imgInstLabel.style.marginBottom = '6px';
+              imgInstLabel.textContent = step.images.length > 1
+                ? ('Image ' + (step.activeImageIndex + 1) + ' Step Instructions')
+                : 'Screenshot Step Instructions';
+              block.appendChild(imgInstLabel);
+
+              var imgTxtIn = document.createElement('textarea');
+              imgTxtIn.className = 'textarea-control step-field';
+              imgTxtIn.style.minHeight = '76px';
+              imgTxtIn.value = activeImg.instructions || '';
+              imgTxtIn.placeholder = step.images.length > 1
+                ? ('Add instructions specifically for Image ' + (step.activeImageIndex + 1) + '...')
+                : 'Add instructions for this screenshot...';
+              imgTxtIn.addEventListener('input', function (e) {
+                activeImg.instructions = e.target.value;
+                var pvImgTxt = document.getElementById('pv-img-text-' + step.id + '-' + activeImg.id);
+                if (pvImgTxt) {
+                  pvImgTxt.textContent = activeImg.instructions;
+                  pvImgTxt.style.display = activeImg.instructions.trim() ? 'block' : 'none';
+                }
+              });
+              block.appendChild(imgTxtIn);
+
               var drawRow = document.createElement('div');
               drawRow.className = 'step-actions';
 
@@ -1443,6 +1505,15 @@
 
               stg.appendChild(img); stg.appendChild(cvs);
               pv.appendChild(stg);
+              var pvImgTxt = document.createElement('p');
+              pvImgTxt.id = 'pv-img-text-' + step.id + '-' + imgObj.id;
+              pvImgTxt.style.color = 'var(--text-muted)';
+              pvImgTxt.style.whiteSpace = 'pre-wrap';
+              pvImgTxt.style.marginTop = '8px';
+              pvImgTxt.style.marginBottom = '12px';
+              pvImgTxt.style.display = (imgObj.instructions && String(imgObj.instructions).trim()) ? 'block' : 'none';
+              pvImgTxt.textContent = imgObj.instructions || '';
+              pv.appendChild(pvImgTxt);
               requestAnimationFrame(function () { paintCanvas(cvs, stg, imgObj, null, null); });
             });
           } else {
@@ -1717,38 +1788,141 @@
         renderWorkspace({ scrollToStepId: newId, focusTitle: true });
       });
 
+      function exportAnnotatedDataUrl(imgObj, onSuccess, onError) {
+        function renderFromDataUrl(safeSrc) {
+          var imgEl = new Image();
+          imgEl.onload = function () {
+            try {
+              var natW = imgEl.naturalWidth || 1600;
+              var natH = imgEl.naturalHeight || 900;
+              var maxDim = 2200;
+              var scale = Math.min(1, maxDim / Math.max(natW, natH));
+              var outW = Math.max(1, Math.round(natW * scale));
+              var outH = Math.max(1, Math.round(natH * scale));
+              var cvs = document.createElement('canvas');
+              cvs.width = outW;
+              cvs.height = outH;
+              var ctx = cvs.getContext('2d');
+              ctx.drawImage(imgEl, 0, 0, outW, outH);
+              (imgObj.shapes || []).forEach(function (sh) { drawShape(ctx, outW, outH, sh); });
+              (imgObj.arrows || []).forEach(function (ar) { drawArrow(ctx, outW, outH, ar); });
+              (imgObj.markers || []).forEach(function (mk) { drawMarker(ctx, outW, outH, mk); });
+              onSuccess(cvs.toDataURL('image/png'));
+            } catch (ex) {
+              onError(ex);
+            }
+          };
+          imgEl.onerror = function () { onError(new Error('Could not decode image.')); };
+          imgEl.src = safeSrc;
+        }
+
+        if (rawDataUrlCache[imgObj.imageSrc] || String(imgObj.imageSrc || '').indexOf('data:') === 0) {
+          renderFromDataUrl(rawDataUrlCache[imgObj.imageSrc] || imgObj.imageSrc);
+          return;
+        }
+        google.script.run
+          .withSuccessHandler(function (dataUri) { renderFromDataUrl(dataUri); })
+          .withFailureHandler(onError)
+          .getImageBase64(imgObj.imageSrc, authToken);
+      }
+
       saveGuideBtn.addEventListener('click', function () {
         var title = guideTitleInput.value.trim() || 'Untitled Guide';
-        var cleanSteps = steps.map(function (s) {
-          syncStepPrimaryImage(s);
-          return {
-            id: s.id,
-            title: s.title,
-            instructions: s.instructions,
-            images: s.images || [],
-            imageSrc: s.imageSrc || '',
-            imageName: s.imageName || '',
-            arrows: s.arrows || [],
-            markers: s.markers || [],
-            shapes: s.shapes || []
-          };
-        });
         saveGuideBtn.disabled = true;
-        saveStatus.textContent = 'Saving to Google Sheets...';
+        saveStatus.textContent = 'Preparing edited images for Drive...';
 
-        google.script.run
-          .withSuccessHandler(function (res) {
-            saveGuideBtn.disabled = false;
-            if (res && res.id) activeGuideId = res.id;
-            saveStatus.textContent = 'Saved to Google Sheets';
-            fetchAllGuides();
-            setTimeout(function () { saveStatus.textContent = ''; }, 2400);
-          })
-          .withFailureHandler(function (err) {
-            saveGuideBtn.disabled = false;
-            saveStatus.textContent = 'Save failed: ' + (err && err.message ? err.message : 'Apps Script error');
-          })
-          .saveGuide(activeGuideId, title, JSON.stringify(cleanSteps), authToken);
+        var imageTasks = [];
+        steps.forEach(function (s) {
+          syncStepPrimaryImage(s);
+          (s.images || []).forEach(function (imgObj) {
+            var sig = getAnnotationSignature(imgObj);
+            if (sig && imgObj.annotationSignature !== sig) {
+              imageTasks.push({ imgObj: imgObj, sig: sig, clear: false });
+            } else if (!sig && imgObj.annotatedImageSrc) {
+              imageTasks.push({ imgObj: imgObj, sig: '', clear: true });
+            }
+          });
+        });
+
+        var taskIdx = 0;
+        var annotatedUploads = 0;
+        function processNextImageTask() {
+          if (taskIdx >= imageTasks.length) {
+            var cleanSteps = steps.map(function (s) {
+              syncStepPrimaryImage(s);
+              return {
+                id: s.id,
+                title: s.title,
+                instructions: s.instructions,
+                images: s.images || [],
+                imageSrc: s.imageSrc || '',
+                imageName: s.imageName || '',
+                arrows: s.arrows || [],
+                markers: s.markers || [],
+                shapes: s.shapes || []
+              };
+            });
+            saveStatus.textContent = 'Saving to Google Sheets...';
+            google.script.run
+              .withSuccessHandler(function (res) {
+                saveGuideBtn.disabled = false;
+                if (res && res.id) activeGuideId = res.id;
+                saveStatus.textContent = annotatedUploads > 0
+                  ? 'Saved to Google Sheets & edited image(s) saved to Drive'
+                  : 'Saved to Google Sheets';
+                fetchAllGuides();
+                setTimeout(function () { saveStatus.textContent = ''; }, 3000);
+              })
+              .withFailureHandler(function (err) {
+                saveGuideBtn.disabled = false;
+                saveStatus.textContent = 'Save failed: ' + (err && err.message ? err.message : 'Apps Script error');
+              })
+              .saveGuide(activeGuideId, title, JSON.stringify(cleanSteps), authToken);
+            return;
+          }
+
+          var task = imageTasks[taskIdx];
+          taskIdx += 1;
+          if (task.clear) {
+            var prevUrl = task.imgObj.annotatedImageSrc;
+            task.imgObj.annotatedImageSrc = '';
+            task.imgObj.annotationSignature = '';
+            if (prevUrl) {
+              google.script.run.withSuccessHandler(function () {}).trashDriveFile(prevUrl, authToken);
+            }
+            processNextImageTask();
+            return;
+          }
+
+          saveStatus.textContent = 'Saving edited image to Google Drive (' + taskIdx + '/' + imageTasks.length + ')...';
+          exportAnnotatedDataUrl(
+            task.imgObj,
+            function (annotatedDataUrl) {
+              google.script.run
+                .withSuccessHandler(function (driveAnnotatedUrl) {
+                  var oldAnnotated = task.imgObj.annotatedImageSrc;
+                  task.imgObj.annotatedImageSrc = driveAnnotatedUrl;
+                  task.imgObj.annotationSignature = task.sig;
+                  annotatedUploads += 1;
+                  if (oldAnnotated && oldAnnotated !== driveAnnotatedUrl) {
+                    google.script.run.withSuccessHandler(function () {}).trashDriveFile(oldAnnotated, authToken);
+                  }
+                  processNextImageTask();
+                })
+                .withFailureHandler(function (err) {
+                  saveGuideBtn.disabled = false;
+                  saveStatus.textContent = 'Drive upload failed: ' + (err && err.message ? err.message : 'Apps Script error');
+                })
+                .uploadImageToDrive(annotatedDataUrl, buildAnnotatedFileName(task.imgObj.imageName), authToken);
+            },
+            function (err) {
+              saveGuideBtn.disabled = false;
+              saveStatus.textContent = 'Image export failed: ' + (err && err.message ? err.message : 'Error');
+            }
+          );
+        }
+
+        processNextImageTask();
       });
 
       showSection('public');

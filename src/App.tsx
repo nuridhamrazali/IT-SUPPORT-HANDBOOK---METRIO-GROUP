@@ -29,6 +29,7 @@ import {
   NormalizedArrow,
   NormalizedMarker,
   NormalizedShape,
+  renderAnnotatedImageToDataUrl,
   StepCanvasStage,
 } from './components/StepCanvasStage';
 import {
@@ -36,13 +37,16 @@ import {
   checkLogin,
   deleteGuide,
   getGuides,
+  getImageBase64FromDrive,
   isAppsScriptHosted,
   logoutSession,
   saveGuide,
+  trashDriveImage,
   uploadImageToDrive,
   UserRole,
 } from './services/appsScriptClient';
 import {
+  getAnnotationSignature,
   getStepImages,
   GuideStep,
   normalizeGuideStep,
@@ -104,6 +108,13 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+function buildAnnotatedFileName(imageName: string): string {
+  const clean = (imageName || 'screenshot').trim() || 'screenshot';
+  const dotIdx = clean.lastIndexOf('.');
+  const base = dotIdx > 0 ? clean.slice(0, dotIdx) : clean;
+  return `${base}-annotated.png`;
+}
+
 export default function App() {
   const [authUser, setAuthUser] = useState<{username: string; role: UserRole; token: string} | null>(
     null,
@@ -162,6 +173,7 @@ export default function App() {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const stepTitleInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const rawDataUrlCacheRef = useRef<Record<string, string>>({});
   const previewPanelRef = useRef<HTMLElement | null>(null);
   const previewStepRefs = useRef<Record<string, HTMLElement | null>>({});
 
@@ -298,7 +310,9 @@ export default function App() {
         g.title.toLowerCase().includes(q) ||
         g.steps.some(
           (s) =>
-            s.title.toLowerCase().includes(q) || s.instructions.toLowerCase().includes(q),
+            s.title.toLowerCase().includes(q) ||
+            s.instructions.toLowerCase().includes(q) ||
+            getStepImages(s).some((img) => (img.instructions || '').toLowerCase().includes(q)),
         ),
     );
   }, [guides, publicSearch]);
@@ -423,11 +437,60 @@ export default function App() {
       return;
     }
 
-    const packagedSteps: GuideStep[] = steps.map((s, idx) => normalizeGuideStep(s, idx));
-
     setSavingGuide(true);
     setSaveFeedback(null);
     try {
+      let annotatedUploadsCount = 0;
+      const packagedSteps: GuideStep[] = [];
+
+      for (let idx = 0; idx < steps.length; idx += 1) {
+        const normStep = normalizeGuideStep(steps[idx], idx);
+        const imgs = getStepImages(normStep);
+        const updatedImages: StepImage[] = [];
+
+        for (const img of imgs) {
+          const signature = getAnnotationSignature(img);
+          if (signature && img.annotationSignature !== signature) {
+            const annotatedDataUrl = await renderAnnotatedImageToDataUrl({
+              imageSrc: img.imageSrc,
+              arrows: img.arrows,
+              markers: img.markers,
+              shapes: img.shapes,
+              resolveBaseDataUrl: async (src) =>
+                rawDataUrlCacheRef.current[src] ||
+                (await getImageBase64FromDrive(src, authUser.token)),
+            });
+            const uploadedAnnotatedUrl = await uploadImageToDrive(
+              annotatedDataUrl,
+              buildAnnotatedFileName(img.imageName),
+              authUser.token,
+            );
+            if (img.annotatedImageSrc && img.annotatedImageSrc !== uploadedAnnotatedUrl) {
+              void trashDriveImage(img.annotatedImageSrc, authUser.token);
+            }
+            annotatedUploadsCount += 1;
+            updatedImages.push({
+              ...img,
+              annotatedImageSrc: uploadedAnnotatedUrl,
+              annotationSignature: signature,
+            });
+          } else if (!signature && img.annotatedImageSrc) {
+            void trashDriveImage(img.annotatedImageSrc, authUser.token);
+            updatedImages.push({
+              ...img,
+              annotatedImageSrc: undefined,
+              annotationSignature: undefined,
+            });
+          } else {
+            updatedImages.push(img);
+          }
+        }
+
+        packagedSteps.push(syncStepPrimaryImage(normStep, updatedImages));
+      }
+
+      setSteps(packagedSteps);
+
       const res = await saveGuide(editingGuideId, trimmedTitle, packagedSteps, authUser.token);
       if (res?.id) {
         setEditingGuideId(res.id);
@@ -436,7 +499,9 @@ export default function App() {
       setSaveFeedback({
         type: 'ok',
         text: isAppsScriptHosted()
-          ? 'Saved to Google Sheets'
+          ? annotatedUploadsCount > 0
+            ? 'Saved to Google Sheets & edited image(s) saved to Drive'
+            : 'Saved to Google Sheets'
           : 'Saved in browser preview only — connect Apps Script URL in Settings before sharing links',
       });
       setTimeout(() => {
@@ -534,10 +599,12 @@ export default function App() {
           file.name,
           authUser?.token || '',
         );
+        rawDataUrlCacheRef.current[driveOrPreviewUrl] = dataUrl;
         addedImages.push({
           id: `img-${stepId}-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
           imageSrc: driveOrPreviewUrl,
           imageName: file.name,
+          instructions: '',
           imgWidth: 1600,
           imgHeight: 900,
           arrows: [],
@@ -572,6 +639,7 @@ export default function App() {
       id: `img-${stepId}-${Date.now()}-sample`,
       imageSrc: SAMPLE_IMAGE,
       imageName: 'metrio-campus-reference.jpg',
+      instructions: '',
       imgWidth: 1600,
       imgHeight: 900,
       arrows: [],
@@ -963,6 +1031,9 @@ export default function App() {
                 <div className="space-y-8">
                   {readingGuide.steps.map((step, idx) => {
                     const stepImages = getStepImages(step);
+                    const hasAnyImageInstructions = stepImages.some((img) =>
+                      Boolean(img.instructions?.trim()),
+                    );
                     return (
                       <section
                         key={step.id}
@@ -974,7 +1045,7 @@ export default function App() {
                         </h2>
 
                         {stepImages.length > 0 && (
-                          <div className="space-y-4 mb-4">
+                          <div className="space-y-5 mb-4">
                             {stepImages.map((img, imgIdx) => (
                               <div key={img.id}>
                                 {stepImages.length > 1 && (
@@ -998,17 +1069,28 @@ export default function App() {
                                   shapes={img.shapes}
                                   drawMode={false}
                                 />
+                                {img.instructions?.trim() && (
+                                  <p
+                                    className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words mt-2.5"
+                                    style={{color: 'var(--text-muted)'}}
+                                  >
+                                    {img.instructions}
+                                  </p>
+                                )}
                               </div>
                             ))}
                           </div>
                         )}
 
-                        <p
-                          className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words"
-                          style={{color: 'var(--text-muted)'}}
-                        >
-                          {step.instructions.trim() || 'Follow the visual annotations shown above.'}
-                        </p>
+                        {(step.instructions.trim() || !hasAnyImageInstructions) && (
+                          <p
+                            className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words"
+                            style={{color: 'var(--text-muted)'}}
+                          >
+                            {step.instructions.trim() ||
+                              'Follow the visual annotations shown above.'}
+                          </p>
+                        )}
                       </section>
                     );
                   })}
@@ -1629,9 +1711,9 @@ export default function App() {
                             onChange={(e) =>
                               handleUpdateStep(activeStep.id, {instructions: e.target.value})
                             }
-                            rows={8}
-                            placeholder="Describe what the user should do in this step..."
-                            className="input-field w-full min-h-[190px] px-3.5 py-2.5 text-sm leading-relaxed resize-y"
+                            rows={4}
+                            placeholder="Describe the overall step (optional if adding instructions per screenshot below)..."
+                            className="input-field w-full min-h-[96px] px-3.5 py-2 text-sm leading-relaxed resize-y"
                           />
                         </div>
 
@@ -1751,7 +1833,7 @@ export default function App() {
                                       className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
                                     >
                                       <img
-                                        src={img.imageSrc}
+                                        src={img.annotatedImageSrc || img.imageSrc}
                                         alt={img.imageName || `Image ${imgIdx + 1}`}
                                         referrerPolicy="no-referrer"
                                         className="w-11 h-8 object-cover shrink-0"
@@ -1773,12 +1855,19 @@ export default function App() {
                                         >
                                           Image {imgIdx + 1}
                                           {markCount > 0 ? ` · ${markCount} marks` : ''}
+                                          {markCount > 0 &&
+                                          img.annotatedImageSrc &&
+                                          img.annotationSignature === getAnnotationSignature(img)
+                                            ? ' · Saved to Drive'
+                                            : ''}
                                         </p>
                                         <p
                                           className="text-xs truncate"
                                           style={{color: 'var(--text-muted)'}}
                                         >
-                                          {img.imageName || 'screenshot.png'}
+                                          {img.instructions?.trim()
+                                            ? img.instructions.trim()
+                                            : img.imageName || 'screenshot.png'}
                                         </p>
                                       </div>
                                     </button>
@@ -1847,13 +1936,42 @@ export default function App() {
                                   className="text-xs mb-2 tabular-nums"
                                   style={{color: 'var(--text-muted)'}}
                                 >
-                                  Tools target{' '}
+                                  Editing{' '}
                                   <strong style={{color: 'var(--text-main)'}}>
                                     Image {activeImgIndex + 1}
                                   </strong>{' '}
                                   of {stepImages.length}
                                 </p>
                               )}
+
+                              <div className="mb-3">
+                                <label
+                                  htmlFor={`img-instructions-${activeImg.id}`}
+                                  className="block text-xs font-semibold mb-1.5"
+                                  style={{color: 'var(--text-main)'}}
+                                >
+                                  {stepImages.length > 1
+                                    ? `Image ${activeImgIndex + 1} Step Instructions`
+                                    : 'Screenshot Step Instructions'}
+                                </label>
+                                <textarea
+                                  id={`img-instructions-${activeImg.id}`}
+                                  value={activeImg.instructions ?? ''}
+                                  onChange={(e) =>
+                                    updateStepImage(activeStep.id, activeImg.id, (img) => ({
+                                      ...img,
+                                      instructions: e.target.value,
+                                    }))
+                                  }
+                                  rows={3}
+                                  placeholder={
+                                    stepImages.length > 1
+                                      ? `Add instructions specifically for Image ${activeImgIndex + 1}...`
+                                      : 'Add instructions for this screenshot...'
+                                  }
+                                  className="input-field w-full min-h-[82px] px-3 py-2 text-sm leading-relaxed resize-y"
+                                />
+                              </div>
 
                               {/* Forescape Tool Radio Selector + Color Picker + Undo/Clear */}
                               <div
@@ -2117,6 +2235,14 @@ export default function App() {
                                           handleImageDims(step.id, targetImageId, w, h)
                                         }
                                       />
+                                      {img.instructions?.trim() && (
+                                        <p
+                                          className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words mt-2.5"
+                                          style={{color: 'var(--text-muted)'}}
+                                        >
+                                          {img.instructions}
+                                        </p>
+                                      )}
                                     </div>
                                   );
                                 })}
@@ -2155,13 +2281,18 @@ export default function App() {
                             )}
                           </div>
 
-                          <p
-                            className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words"
-                            style={{color: 'var(--text-muted)'}}
-                          >
-                            {step.instructions.trim() ||
-                              'Step instructions will appear here as you type.'}
-                          </p>
+                          {(step.instructions.trim() ||
+                            !stepImagesForPreview.some((img) =>
+                              Boolean(img.instructions?.trim()),
+                            )) && (
+                            <p
+                              className="text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words"
+                              style={{color: 'var(--text-muted)'}}
+                            >
+                              {step.instructions.trim() ||
+                                'Step instructions will appear here as you type.'}
+                            </p>
+                          )}
                         </article>
                       );
                     })}

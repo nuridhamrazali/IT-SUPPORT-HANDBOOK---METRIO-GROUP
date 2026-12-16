@@ -5,7 +5,10 @@ import {NormalizedArrow, NormalizedMarker, NormalizedShape} from '../components/
 export interface StepImage {
   id: string;
   imageSrc: string;
+  annotatedImageSrc?: string;
+  annotationSignature?: string;
   imageName: string;
+  instructions?: string;
   imgWidth: number;
   imgHeight: number;
   arrows: NormalizedArrow[];
@@ -35,6 +38,20 @@ export interface SavedGuide {
   steps: GuideStep[];
 }
 
+export function getAnnotationSignature(img: {
+  arrows?: NormalizedArrow[];
+  markers?: NormalizedMarker[];
+  shapes?: NormalizedShape[];
+}): string {
+  const arrows = Array.isArray(img.arrows) ? img.arrows : [];
+  const markers = Array.isArray(img.markers) ? img.markers : [];
+  const shapes = Array.isArray(img.shapes) ? img.shapes : [];
+  if (arrows.length === 0 && markers.length === 0 && shapes.length === 0) {
+    return '';
+  }
+  return JSON.stringify({arrows, markers, shapes});
+}
+
 export function getStepImages(step: GuideStep): StepImage[] {
   if (Array.isArray(step.images)) {
     return step.images
@@ -42,7 +59,10 @@ export function getStepImages(step: GuideStep): StepImage[] {
       .map((img, idx) => ({
         id: img.id || `${step.id}-img-${idx}-${Date.now()}`,
         imageSrc: img.imageSrc,
+        annotatedImageSrc: img.annotatedImageSrc || undefined,
+        annotationSignature: img.annotationSignature || undefined,
         imageName: img.imageName || `screenshot-${idx + 1}.png`,
+        instructions: typeof img.instructions === 'string' ? img.instructions : '',
         imgWidth: img.imgWidth || 1600,
         imgHeight: img.imgHeight || 900,
         arrows: Array.isArray(img.arrows) ? img.arrows : [],
