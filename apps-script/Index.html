@@ -479,6 +479,55 @@
     </form>
   </div>
 
+  <!-- Collage Builder Modal -->
+  <div class="modal-overlay" id="collage-modal">
+    <div class="modal-card" style="max-width: 920px; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden; padding: 24px;">
+      <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--glass-border);">
+        <div>
+          <span class="label-kicker" style="margin-bottom: 2px;">Collage Studio</span>
+          <h2 style="font-size: 1.35rem;">Create Screenshot Collage</h2>
+          <p style="font-size: 0.78rem; color: var(--text-muted);">Drag any image inside its slot to adjust position, or swap slot order.</p>
+        </div>
+        <button type="button" class="btn-subtle" id="close-collage-btn">Close</button>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; overflow-y: auto; flex: 1; padding-right: 4px;">
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+            <input id="collage-file-input" type="file" accept="image/*" multiple style="display: none;" />
+            <button type="button" class="btn-primary" id="collage-upload-btn" style="padding: 7px 12px; font-size: 0.78rem;">+ Upload Photos (2-4)</button>
+            <span id="collage-slot-count" style="font-size: 0.76rem; color: var(--text-muted);">0 / 2 slots</span>
+          </div>
+          <div id="collage-step-reuse" style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;"></div>
+          <div style="background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: var(--radius-md); padding: 12px; display: flex; align-items: center; justify-content: center;">
+            <div id="collage-stage" style="position: relative; width: 100%; aspect-ratio: 16 / 9; background: #0d1e16; border-radius: var(--radius-md); overflow: hidden; border: 1px solid var(--glass-border); user-select: none;"></div>
+          </div>
+        </div>
+
+        <div style="display: flex; flex-direction: column; gap: 12px;">
+          <div style="background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: var(--radius-md); padding: 12px;">
+            <span class="label-kicker" style="margin-bottom: 8px;">Layout &amp; Ratio</span>
+            <div id="collage-layout-btns" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px;"></div>
+            <div id="collage-aspect-btns" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;"></div>
+          </div>
+
+          <div style="background: var(--input-bg); border: 1px solid var(--glass-border); border-radius: var(--radius-md); padding: 12px;">
+            <span class="label-kicker" style="margin-bottom: 8px;">Adjust Image Position</span>
+            <div id="collage-inspector"></div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; margin-top: 12px; border-top: 1px solid var(--glass-border);">
+        <span id="collage-status" style="font-size: 0.78rem; color: var(--text-muted);">Supports arrows &amp; markers once added.</span>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn-subtle" id="cancel-collage-btn">Cancel</button>
+          <button type="button" class="btn-primary" id="save-collage-btn">Add Collage to Step</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     (function () {
       var publicPortal = document.getElementById('public-portal');
@@ -570,7 +619,13 @@
         var markers = Array.isArray(img && img.markers) ? img.markers : [];
         var shapes = Array.isArray(img && img.shapes) ? img.shapes : [];
         if (!arrows.length && !markers.length && !shapes.length) return '';
-        return JSON.stringify({ arrows: arrows, markers: markers, shapes: shapes });
+        var raw = JSON.stringify({ arrows: arrows, markers: markers, shapes: shapes });
+        var hash = 2166136261;
+        for (var i = 0; i < raw.length; i++) {
+          hash ^= raw.charCodeAt(i);
+          hash = Math.imul ? Math.imul(hash, 16777619) : (hash * 16777619) | 0;
+        }
+        return 'v1-' + (hash >>> 0).toString(36) + '-' + arrows.length + '-' + markers.length + '-' + shapes.length;
       }
 
       function buildAnnotatedFileName(name, dataUrl) {
@@ -1210,7 +1265,16 @@
               }
               uploadNext();
             });
+            var makeCollageBtn = document.createElement('button');
+            makeCollageBtn.type = 'button';
+            makeCollageBtn.className = 'btn-subtle';
+            makeCollageBtn.style.marginBottom = '10px';
+            makeCollageBtn.textContent = 'Make Screenshot Collage';
+            makeCollageBtn.addEventListener('click', function () {
+              openCollageBuilderForStep(step);
+            });
             block.appendChild(fIn);
+            block.appendChild(makeCollageBtn);
             block.appendChild(uploadStatus);
 
             if (step.images.length > 0) {
@@ -1222,7 +1286,7 @@
                 rowEl.style.display = 'flex';
                 rowEl.style.alignItems = 'center';
                 rowEl.style.justifyContent = 'space-between';
-                rowEl.style.gap = '8px';
+                rowEl.style.gap = '6px';
                 rowEl.style.padding = '7px 0';
                 rowEl.style.borderBottom = '1px solid var(--glass-border)';
 
@@ -1241,6 +1305,44 @@
                   renderWorkspace();
                 });
 
+                var ctrlWrap = document.createElement('div');
+                ctrlWrap.style.display = 'flex';
+                ctrlWrap.style.gap = '4px';
+
+                if (imgIdx > 0) {
+                  var upBtn = document.createElement('button');
+                  upBtn.type = 'button';
+                  upBtn.className = 'btn-subtle';
+                  upBtn.style.padding = '5px 8px';
+                  upBtn.style.fontSize = '0.76rem';
+                  upBtn.textContent = 'Up';
+                  upBtn.addEventListener('click', function () {
+                    var tmp = step.images[imgIdx - 1];
+                    step.images[imgIdx - 1] = step.images[imgIdx];
+                    step.images[imgIdx] = tmp;
+                    syncStepPrimaryImage(step);
+                    renderWorkspace();
+                  });
+                  ctrlWrap.appendChild(upBtn);
+                }
+
+                if (imgIdx < step.images.length - 1) {
+                  var dnBtn = document.createElement('button');
+                  dnBtn.type = 'button';
+                  dnBtn.className = 'btn-subtle';
+                  dnBtn.style.padding = '5px 8px';
+                  dnBtn.style.fontSize = '0.76rem';
+                  dnBtn.textContent = 'Down';
+                  dnBtn.addEventListener('click', function () {
+                    var tmp = step.images[imgIdx + 1];
+                    step.images[imgIdx + 1] = step.images[imgIdx];
+                    step.images[imgIdx] = tmp;
+                    syncStepPrimaryImage(step);
+                    renderWorkspace();
+                  });
+                  ctrlWrap.appendChild(dnBtn);
+                }
+
                 var rmImgBtn = document.createElement('button');
                 rmImgBtn.type = 'button';
                 rmImgBtn.className = 'btn-subtle';
@@ -1256,8 +1358,9 @@
                   renderWorkspace();
                 });
 
+                ctrlWrap.appendChild(rmImgBtn);
                 rowEl.appendChild(selBtn);
-                rowEl.appendChild(rmImgBtn);
+                rowEl.appendChild(ctrlWrap);
                 imgListWrap.appendChild(rowEl);
               });
               block.appendChild(imgListWrap);
@@ -1791,7 +1894,7 @@
 
       function encodeCanvasCompact(cvs) {
         var pngUrl = cvs.toDataURL('image/png');
-        if (pngUrl.length <= 750000) return pngUrl;
+        if (pngUrl.length <= 420000) return pngUrl;
         var opaque = document.createElement('canvas');
         opaque.width = cvs.width;
         opaque.height = cvs.height;
@@ -1802,12 +1905,12 @@
           octx.drawImage(cvs, 0, 0);
         }
         var srcCvs = octx ? opaque : cvs;
-        var qualities = [0.86, 0.76, 0.66];
+        var qualities = [0.84, 0.74, 0.64];
         for (var q = 0; q < qualities.length; q++) {
           var jpg = srcCvs.toDataURL('image/jpeg', qualities[q]);
-          if (jpg.length <= 1100000) return jpg;
+          if (jpg.length <= 550000) return jpg;
         }
-        return srcCvs.toDataURL('image/jpeg', 0.66);
+        return srcCvs.toDataURL('image/jpeg', 0.64);
       }
 
       function exportAnnotatedDataUrl(imgObj, onSuccess, onError) {
@@ -1817,7 +1920,7 @@
             try {
               var natW = imgEl.naturalWidth || 1600;
               var natH = imgEl.naturalHeight || 900;
-              var maxDim = 1600;
+              var maxDim = 1400;
               var scale = Math.min(1, maxDim / Math.max(natW, natH));
               var outW = Math.max(1, Math.round(natW * scale));
               var outH = Math.max(1, Math.round(natH * scale));
@@ -1945,6 +2048,368 @@
         }
 
         processNextImageTask();
+      });
+
+      var collageModal = document.getElementById('collage-modal');
+      var closeCollageBtn = document.getElementById('close-collage-btn');
+      var cancelCollageBtn = document.getElementById('cancel-collage-btn');
+      var collageUploadBtn = document.getElementById('collage-upload-btn');
+      var collageFileInput = document.getElementById('collage-file-input');
+      var collageStage = document.getElementById('collage-stage');
+      var collageSlotCount = document.getElementById('collage-slot-count');
+      var collageStepReuse = document.getElementById('collage-step-reuse');
+      var collageLayoutBtns = document.getElementById('collage-layout-btns');
+      var collageAspectBtns = document.getElementById('collage-aspect-btns');
+      var collageInspector = document.getElementById('collage-inspector');
+      var collageStatus = document.getElementById('collage-status');
+      var saveCollageBtn = document.getElementById('save-collage-btn');
+
+      var COLLAGE_LAYOUTS = [
+        { id: 'side-by-side', label: '2 Side-by-Side', slots: 2 },
+        { id: 'stacked', label: '2 Stacked', slots: 2 },
+        { id: 'one-plus-two', label: '1 Left + 2 Right', slots: 3 },
+        { id: 'grid-2x2', label: '4 Grid (2x2)', slots: 4 }
+      ];
+      var COLLAGE_ASPECTS = [
+        { id: '16:9', outW: 1400, outH: 788 },
+        { id: '4:3', outW: 1400, outH: 1050 },
+        { id: '1:1', outW: 1200, outH: 1200 },
+        { id: '3:4', outW: 1050, outH: 1400 }
+      ];
+      var collageState = {
+        step: null,
+        layout: 'side-by-side',
+        aspect: '16:9',
+        items: [],
+        selectedIndex: 0,
+        drag: null
+      };
+
+      function getCollageRects(layout, w, h, gap) {
+        var pad = gap;
+        var iw = Math.max(10, w - pad * 2);
+        var ih = Math.max(10, h - pad * 2);
+        if (layout === 'stacked') {
+          var sh = (ih - gap) / 2;
+          return [{ x: pad, y: pad, w: iw, h: sh }, { x: pad, y: pad + sh + gap, w: iw, h: sh }];
+        }
+        if (layout === 'one-plus-two') {
+          var lw = (iw - gap) * 0.54;
+          var rw = iw - gap - lw;
+          var rh = (ih - gap) / 2;
+          return [
+            { x: pad, y: pad, w: lw, h: ih },
+            { x: pad + lw + gap, y: pad, w: rw, h: rh },
+            { x: pad + lw + gap, y: pad + rh + gap, w: rw, h: rh }
+          ];
+        }
+        if (layout === 'grid-2x2') {
+          var cw = (iw - gap) / 2;
+          var ch = (ih - gap) / 2;
+          return [
+            { x: pad, y: pad, w: cw, h: ch },
+            { x: pad + cw + gap, y: pad, w: cw, h: ch },
+            { x: pad, y: pad + ch + gap, w: cw, h: ch },
+            { x: pad + cw + gap, y: pad + ch + gap, w: cw, h: ch }
+          ];
+        }
+        var sw = (iw - gap) / 2;
+        return [{ x: pad, y: pad, w: sw, h: ih }, { x: pad + sw + gap, y: pad, w: sw, h: ih }];
+      }
+
+      function getCollageBox(sw, sh, nw, nh, fit, zoom, ox, oy) {
+        var baseScale = fit === 'contain' ? Math.min(sw / nw, sh / nh) : Math.max(sw / nw, sh / nh);
+        var dw = nw * baseScale * zoom;
+        var dh = nh * baseScale * zoom;
+        var maxX = Math.abs(dw - sw) / 2;
+        var maxY = Math.abs(dh - sh) / 2;
+        return {
+          dx: (sw - dw) / 2 + ox * maxX,
+          dy: (sh - dh) / 2 + oy * maxY,
+          dw: dw,
+          dh: dh,
+          maxX: maxX,
+          maxY: maxY
+        };
+      }
+
+      function renderCollageModal() {
+        var layoutMeta = COLLAGE_LAYOUTS.filter(function (l) { return l.id === collageState.layout; })[0] || COLLAGE_LAYOUTS[0];
+        var aspectMeta = COLLAGE_ASPECTS.filter(function (a) { return a.id === collageState.aspect; })[0] || COLLAGE_ASPECTS[0];
+        collageStage.style.aspectRatio = aspectMeta.outW + ' / ' + aspectMeta.outH;
+        collageSlotCount.textContent = collageState.items.length + ' / ' + layoutMeta.slots + ' slots';
+
+        collageLayoutBtns.innerHTML = '';
+        COLLAGE_LAYOUTS.forEach(function (l) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = l.id === collageState.layout ? 'btn-primary' : 'btn-subtle';
+          b.style.fontSize = '0.75rem'; b.style.padding = '6px 8px';
+          b.textContent = l.label;
+          b.addEventListener('click', function () { collageState.layout = l.id; renderCollageModal(); });
+          collageLayoutBtns.appendChild(b);
+        });
+
+        collageAspectBtns.innerHTML = '';
+        COLLAGE_ASPECTS.forEach(function (a) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = a.id === collageState.aspect ? 'btn-primary' : 'btn-subtle';
+          b.style.fontSize = '0.75rem'; b.style.padding = '5px 4px';
+          b.textContent = a.id;
+          b.addEventListener('click', function () { collageState.aspect = a.id; renderCollageModal(); });
+          collageAspectBtns.appendChild(b);
+        });
+
+        collageStepReuse.innerHTML = '';
+        if (collageState.step && collageState.step.images && collageState.step.images.length) {
+          var lbl = document.createElement('span');
+          lbl.style.fontSize = '0.75rem'; lbl.style.color = 'var(--text-muted)';
+          lbl.textContent = 'Reuse from step:';
+          collageStepReuse.appendChild(lbl);
+          collageState.step.images.forEach(function (stImg, sIdx) {
+            var rb = document.createElement('button');
+            rb.type = 'button'; rb.className = 'btn-subtle';
+            rb.style.fontSize = '0.74rem'; rb.style.padding = '4px 8px';
+            rb.textContent = '+ Image ' + (sIdx + 1);
+            rb.addEventListener('click', function () {
+              if (collageState.items.length >= 4) return;
+              function pushSafe(safeDataUrl) {
+                var probe = new Image();
+                probe.onload = function () {
+                  collageState.items.push({
+                    src: safeDataUrl,
+                    name: stImg.imageName || 'screenshot.png',
+                    nw: probe.naturalWidth || 1600,
+                    nh: probe.naturalHeight || 900,
+                    fit: 'cover',
+                    zoom: 1,
+                    ox: 0,
+                    oy: 0
+                  });
+                  collageState.selectedIndex = collageState.items.length - 1;
+                  renderCollageModal();
+                };
+                probe.src = safeDataUrl;
+              }
+              if (rawDataUrlCache[stImg.imageSrc] || String(stImg.imageSrc).indexOf('data:') === 0) {
+                pushSafe(rawDataUrlCache[stImg.imageSrc] || stImg.imageSrc);
+              } else {
+                collageStatus.textContent = 'Loading Drive screenshot...';
+                google.script.run
+                  .withSuccessHandler(function (dUri) { collageStatus.textContent = 'Drag image inside slot to position.'; pushSafe(dUri); })
+                  .withFailureHandler(function () { collageStatus.textContent = 'Could not load image from Drive.'; })
+                  .getImageBase64(stImg.imageSrc, authToken);
+              }
+            });
+            collageStepReuse.appendChild(rb);
+          });
+        }
+
+        requestAnimationFrame(function () {
+          var rect = collageStage.getBoundingClientRect();
+          var sw = Math.max(200, rect.width || 480);
+          var sh = Math.max(120, rect.height || 270);
+          var gap = 8 * (sw / aspectMeta.outW);
+          var rects = getCollageRects(collageState.layout, sw, sh, gap);
+          collageStage.innerHTML = '';
+          rects.forEach(function (r, idx) {
+            var slot = document.createElement('div');
+            var item = collageState.items[idx];
+            slot.style.position = 'absolute';
+            slot.style.left = r.x + 'px';
+            slot.style.top = r.y + 'px';
+            slot.style.width = r.w + 'px';
+            slot.style.height = r.h + 'px';
+            slot.style.overflow = 'hidden';
+            slot.style.borderRadius = '6px';
+            slot.style.border = (idx === collageState.selectedIndex && item) ? '2px solid var(--accent-gold)' : '1px dashed rgba(255,255,255,0.22)';
+            slot.style.cursor = item ? 'grab' : 'pointer';
+
+            if (item) {
+              var box = getCollageBox(r.w, r.h, item.nw, item.nh, item.fit, item.zoom, item.ox, item.oy);
+              var im = document.createElement('img');
+              im.src = item.src;
+              im.draggable = false;
+              im.style.position = 'absolute';
+              im.style.maxWidth = 'none';
+              im.style.pointerEvents = 'none';
+              im.style.left = box.dx + 'px';
+              im.style.top = box.dy + 'px';
+              im.style.width = box.dw + 'px';
+              im.style.height = box.dh + 'px';
+              slot.appendChild(im);
+              slot.addEventListener('mousedown', function (ev) {
+                ev.preventDefault();
+                collageState.selectedIndex = idx;
+                collageState.drag = { idx: idx, sx: ev.clientX, sy: ev.clientY, sox: item.ox, soy: item.oy, maxX: box.maxX, maxY: box.maxY };
+                renderCollageInspector();
+              });
+            } else {
+              slot.innerHTML = '<div style="width:100%;height:100%;display:grid;place-items:center;font-size:0.75rem;color:var(--text-muted);">Slot ' + (idx + 1) + '</div>';
+              slot.addEventListener('click', function () { collageFileInput.click(); });
+            }
+            collageStage.appendChild(slot);
+          });
+        });
+
+        renderCollageInspector();
+      }
+
+      function renderCollageInspector() {
+        var item = collageState.items[collageState.selectedIndex];
+        collageInspector.innerHTML = '';
+        if (!item) {
+          collageInspector.innerHTML = '<p style="font-size:0.78rem;color:var(--text-muted);">Upload 2 to 4 photos, then drag inside each slot or adjust X/Y sliders.</p>';
+          return;
+        }
+        var rowBtns = document.createElement('div');
+        rowBtns.style.display = 'flex'; rowBtns.style.gap = '6px'; rowBtns.style.marginBottom = '10px';
+        var leftB = document.createElement('button');
+        leftB.type = 'button'; leftB.className = 'btn-subtle'; leftB.textContent = 'Swap Left';
+        leftB.disabled = collageState.selectedIndex === 0;
+        leftB.addEventListener('click', function () {
+          var i = collageState.selectedIndex;
+          var t = collageState.items[i - 1]; collageState.items[i - 1] = collageState.items[i]; collageState.items[i] = t;
+          collageState.selectedIndex = i - 1; renderCollageModal();
+        });
+        var rightB = document.createElement('button');
+        rightB.type = 'button'; rightB.className = 'btn-subtle'; rightB.textContent = 'Swap Right';
+        rightB.disabled = collageState.selectedIndex >= collageState.items.length - 1;
+        rightB.addEventListener('click', function () {
+          var i = collageState.selectedIndex;
+          var t = collageState.items[i + 1]; collageState.items[i + 1] = collageState.items[i]; collageState.items[i] = t;
+          collageState.selectedIndex = i + 1; renderCollageModal();
+        });
+        var fitB = document.createElement('button');
+        fitB.type = 'button'; fitB.className = 'btn-subtle'; fitB.textContent = item.fit === 'cover' ? 'Fit Whole' : 'Fill Frame';
+        fitB.addEventListener('click', function () {
+          item.fit = item.fit === 'cover' ? 'contain' : 'cover';
+          item.ox = 0; item.oy = 0; item.zoom = 1;
+          renderCollageModal();
+        });
+        rowBtns.appendChild(leftB); rowBtns.appendChild(rightB); rowBtns.appendChild(fitB);
+        collageInspector.appendChild(rowBtns);
+
+        function addRange(label, min, max, stepVal, val, onChg) {
+          var wrap = document.createElement('div');
+          wrap.style.marginBottom = '8px';
+          var lbl = document.createElement('div');
+          lbl.style.fontSize = '0.75rem'; lbl.style.color = 'var(--text-muted)'; lbl.textContent = label;
+          var inp = document.createElement('input');
+          inp.type = 'range'; inp.min = min; inp.max = max; inp.step = stepVal; inp.value = val;
+          inp.style.width = '100%';
+          inp.addEventListener('input', function (e) { onChg(Number(e.target.value)); renderCollageModal(); });
+          wrap.appendChild(lbl); wrap.appendChild(inp); collageInspector.appendChild(wrap);
+        }
+        addRange('Zoom (' + Math.round(item.zoom * 100) + '%)', 1, 3, 0.05, item.zoom, function (v) { item.zoom = v; });
+        addRange('Horizontal X', -1, 1, 0.02, item.ox, function (v) { item.ox = v; });
+        addRange('Vertical Y', -1, 1, 0.02, item.oy, function (v) { item.oy = v; });
+      }
+
+      window.addEventListener('mousemove', function (ev) {
+        if (!collageState.drag) return;
+        var d = collageState.drag;
+        var it = collageState.items[d.idx];
+        if (!it) return;
+        if (d.maxX > 1) it.ox = Math.max(-1, Math.min(1, d.sox + (ev.clientX - d.sx) / d.maxX));
+        if (d.maxY > 1) it.oy = Math.max(-1, Math.min(1, d.soy + (ev.clientY - d.sy) / d.maxY));
+        renderCollageModal();
+      });
+      window.addEventListener('mouseup', function () { collageState.drag = null; });
+
+      function openCollageBuilderForStep(step) {
+        collageState.step = step;
+        collageState.items = [];
+        collageState.selectedIndex = 0;
+        collageState.layout = 'side-by-side';
+        collageState.aspect = '16:9';
+        collageStatus.textContent = 'Upload 2-4 photos and drag to position.';
+        collageModal.classList.add('open');
+        renderCollageModal();
+      }
+
+      closeCollageBtn.addEventListener('click', function () { collageModal.classList.remove('open'); });
+      cancelCollageBtn.addEventListener('click', function () { collageModal.classList.remove('open'); });
+      collageUploadBtn.addEventListener('click', function () { collageFileInput.click(); });
+      collageFileInput.addEventListener('change', function (e) {
+        var files = e.target.files ? Array.prototype.slice.call(e.target.files) : [];
+        e.target.value = '';
+        files.slice(0, Math.max(0, 4 - collageState.items.length)).forEach(function (f) {
+          var r = new FileReader();
+          r.onload = function (ev) {
+            var img = new Image();
+            img.onload = function () {
+              collageState.items.push({ src: ev.target.result, name: f.name, nw: img.naturalWidth || 1600, nh: img.naturalHeight || 900, fit: 'cover', zoom: 1, ox: 0, oy: 0 });
+              if (collageState.items.length === 2) collageState.layout = 'side-by-side';
+              else if (collageState.items.length === 3) collageState.layout = 'one-plus-two';
+              else if (collageState.items.length >= 4) collageState.layout = 'grid-2x2';
+              renderCollageModal();
+            };
+            img.src = ev.target.result;
+          };
+          r.readAsDataURL(f);
+        });
+      });
+
+      saveCollageBtn.addEventListener('click', function () {
+        if (collageState.items.length < 2 || !collageState.step) {
+          collageStatus.textContent = 'Add at least 2 photos first.';
+          return;
+        }
+        var aspectMeta = COLLAGE_ASPECTS.filter(function (a) { return a.id === collageState.aspect; })[0] || COLLAGE_ASPECTS[0];
+        var cvs = document.createElement('canvas');
+        cvs.width = aspectMeta.outW;
+        cvs.height = aspectMeta.outH;
+        var ctx = cvs.getContext('2d');
+        ctx.fillStyle = '#0d1e16';
+        ctx.fillRect(0, 0, cvs.width, cvs.height);
+        var rects = getCollageRects(collageState.layout, cvs.width, cvs.height, 8);
+        var used = Math.min(rects.length, collageState.items.length);
+        var loaded = 0;
+        saveCollageBtn.disabled = true;
+        collageStatus.textContent = 'Uploading collage to Google Drive...';
+        for (var i = 0; i < used; i++) {
+          (function (idx) {
+            var r = rects[idx];
+            var it = collageState.items[idx];
+            var im = new Image();
+            im.onload = function () {
+              var box = getCollageBox(r.w, r.h, im.naturalWidth || it.nw, im.naturalHeight || it.nh, it.fit, it.zoom, it.ox, it.oy);
+              ctx.save();
+              ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+              ctx.drawImage(im, r.x + box.dx, r.y + box.dy, box.dw, box.dh);
+              ctx.restore();
+              loaded += 1;
+              if (loaded === used) {
+                var dataUrl = encodeCanvasCompact(cvs);
+                var fName = 'collage-' + used + 'up-' + new Date().getTime() + '.jpg';
+                google.script.run
+                  .withSuccessHandler(function (driveUrl) {
+                    saveCollageBtn.disabled = false;
+                    rawDataUrlCache[driveUrl] = dataUrl;
+                    collageState.step.images.push({
+                      id: 'img-' + collageState.step.id + '-' + new Date().getTime(),
+                      imageSrc: driveUrl,
+                      imageName: fName,
+                      instructions: '',
+                      arrows: [], markers: [], shapes: []
+                    });
+                    syncStepPrimaryImage(collageState.step);
+                    collageState.step.activeImageIndex = collageState.step.images.length - 1;
+                    collageModal.classList.remove('open');
+                    renderWorkspace();
+                  })
+                  .withFailureHandler(function (err) {
+                    saveCollageBtn.disabled = false;
+                    collageStatus.textContent = 'Drive upload failed: ' + (err && err.message ? err.message : 'Error');
+                  })
+                  .uploadImageToDrive(dataUrl, fName, authToken);
+              }
+            };
+            im.src = it.src;
+          })(i);
+        }
       });
 
       showSection('public');

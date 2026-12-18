@@ -49,7 +49,13 @@ export function getAnnotationSignature(img: {
   if (arrows.length === 0 && markers.length === 0 && shapes.length === 0) {
     return '';
   }
-  return JSON.stringify({arrows, markers, shapes});
+  const raw = JSON.stringify({arrows, markers, shapes});
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `v1-${(hash >>> 0).toString(36)}-${arrows.length}-${markers.length}-${shapes.length}`;
 }
 
 export function getStepImages(step: GuideStep): StepImage[] {

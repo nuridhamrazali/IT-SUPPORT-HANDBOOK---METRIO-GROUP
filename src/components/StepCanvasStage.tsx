@@ -200,9 +200,9 @@ function loadImageElement(src: string, useCors: boolean): Promise<HTMLImageEleme
   });
 }
 
-function encodeCanvasCompact(canvas: HTMLCanvasElement, maxDataUrlLen = 1_100_000): string {
+function encodeCanvasCompact(canvas: HTMLCanvasElement, maxDataUrlLen = 550_000): string {
   const pngUrl = canvas.toDataURL('image/png');
-  if (pngUrl.length <= Math.min(maxDataUrlLen, 750_000)) {
+  if (pngUrl.length <= Math.min(maxDataUrlLen, 420_000)) {
     return pngUrl;
   }
 
@@ -218,34 +218,34 @@ function encodeCanvasCompact(canvas: HTMLCanvasElement, maxDataUrlLen = 1_100_00
   }
   const sourceCanvas = octx ? opaque : canvas;
 
-  for (const quality of [0.86, 0.76, 0.66]) {
+  for (const quality of [0.84, 0.74, 0.64]) {
     const jpgUrl = sourceCanvas.toDataURL('image/jpeg', quality);
     if (jpgUrl.length <= maxDataUrlLen) {
       return jpgUrl;
     }
   }
 
-  // Final size-reduction pass for extremely detailed 4K screenshots
+  // Final size-reduction pass for extremely detailed screenshots
   const downCanvas = document.createElement('canvas');
-  const scale = Math.min(1, 1200 / Math.max(sourceCanvas.width, sourceCanvas.height));
+  const scale = Math.min(1, 1100 / Math.max(sourceCanvas.width, sourceCanvas.height));
   downCanvas.width = Math.max(1, Math.round(sourceCanvas.width * scale));
   downCanvas.height = Math.max(1, Math.round(sourceCanvas.height * scale));
   const dctx = downCanvas.getContext('2d');
   if (dctx) {
     dctx.drawImage(sourceCanvas, 0, 0, downCanvas.width, downCanvas.height);
-    return downCanvas.toDataURL('image/jpeg', 0.74);
+    return downCanvas.toDataURL('image/jpeg', 0.72);
   }
-  return sourceCanvas.toDataURL('image/jpeg', 0.66);
+  return sourceCanvas.toDataURL('image/jpeg', 0.64);
 }
 
 export async function compressDataUrlForDrive(dataUrl: string): Promise<string> {
-  if (!dataUrl.startsWith('data:image/') || dataUrl.length <= 950_000) {
+  if (!dataUrl.startsWith('data:image/') || dataUrl.length <= 550_000) {
     return dataUrl;
   }
   const imgEl = await loadImageElement(dataUrl, false);
   const natW = imgEl.naturalWidth || 1600;
   const natH = imgEl.naturalHeight || 900;
-  const maxDim = 1600;
+  const maxDim = 1400;
   const scale = Math.min(1, maxDim / Math.max(natW, natH));
   const outW = Math.max(1, Math.round(natW * scale));
   const outH = Math.max(1, Math.round(natH * scale));
@@ -263,25 +263,15 @@ export async function renderAnnotatedImageToDataUrl(params: {
   arrows: NormalizedArrow[];
   markers: NormalizedMarker[];
   shapes: NormalizedShape[];
+  getCachedDataUrl?: (src: string) => string | undefined;
   resolveBaseDataUrl?: (src: string) => Promise<string | null>;
 }): Promise<string> {
-  const {imageSrc, arrows, markers, shapes, resolveBaseDataUrl} = params;
-
-  let loadedImg: HTMLImageElement | null = null;
-  if (imageSrc.startsWith('data:') || imageSrc.startsWith('blob:')) {
-    loadedImg = await loadImageElement(imageSrc, false);
-  } else {
-    try {
-      loadedImg = await loadImageElement(imageSrc, true);
-    } catch {
-      loadedImg = null;
-    }
-  }
+  const {imageSrc, arrows, markers, shapes, getCachedDataUrl, resolveBaseDataUrl} = params;
 
   const drawAndExport = (imgEl: HTMLImageElement): string => {
     const natW = imgEl.naturalWidth || 1600;
     const natH = imgEl.naturalHeight || 900;
-    const maxDim = 1600;
+    const maxDim = 1400;
     const scale = Math.min(1, maxDim / Math.max(natW, natH));
     const outW = Math.max(1, Math.round(natW * scale));
     const outH = Math.max(1, Math.round(natH * scale));
@@ -312,6 +302,24 @@ export async function renderAnnotatedImageToDataUrl(params: {
 
     return encodeCanvasCompact(canvas);
   };
+
+  // Fast-path: use in-memory data URL if available (instant, zero CORS issues)
+  const cachedSrc = getCachedDataUrl?.(imageSrc);
+  if (cachedSrc) {
+    const safeImg = await loadImageElement(cachedSrc, false);
+    return drawAndExport(safeImg);
+  }
+
+  let loadedImg: HTMLImageElement | null = null;
+  if (imageSrc.startsWith('data:') || imageSrc.startsWith('blob:')) {
+    loadedImg = await loadImageElement(imageSrc, false);
+  } else {
+    try {
+      loadedImg = await loadImageElement(imageSrc, true);
+    } catch {
+      loadedImg = null;
+    }
+  }
 
   if (loadedImg) {
     try {

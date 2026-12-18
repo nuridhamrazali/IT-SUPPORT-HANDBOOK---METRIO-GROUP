@@ -1,5 +1,6 @@
 import {ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowUp,
   ArrowUpRight,
@@ -9,6 +10,7 @@ import {
   FileCode2,
   Hash,
   ImagePlus,
+  LayoutGrid,
   Link2,
   Lock,
   LogOut,
@@ -23,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import {AdminSettingsPanel} from './components/AdminSettingsPanel';
+import {CollageBuilderModal} from './components/CollageBuilderModal';
 import {ExportHtmlModal} from './components/ExportHtmlModal';
 import {
   CanvasTool,
@@ -164,6 +167,7 @@ export default function App() {
   const [wallpaperLoaded, setWallpaperLoaded] = useState(true);
   const [logoLoaded, setLogoLoaded] = useState(true);
   const [exportOpen, setExportOpen] = useState(false);
+  const [collageStepId, setCollageStepId] = useState<string | null>(null);
   const [copiedLinkKey, setCopiedLinkKey] = useState<string | null>(null);
 
   const initialGuideParamRef = useRef<string | null>(
@@ -444,6 +448,7 @@ export default function App() {
     try {
       let annotatedUploadsCount = 0;
       let needsCodeGsUpdateForOldImage = false;
+      let driveExportWarning = '';
       const packagedSteps: GuideStep[] = [];
 
       for (let idx = 0; idx < steps.length; idx += 1) {
@@ -460,6 +465,7 @@ export default function App() {
                 arrows: img.arrows,
                 markers: img.markers,
                 shapes: img.shapes,
+                getCachedDataUrl: (src) => rawDataUrlCacheRef.current[src],
                 resolveBaseDataUrl: async (src) =>
                   rawDataUrlCacheRef.current[src] ||
                   (await getImageBase64FromDrive(src, authUser.token)),
@@ -479,13 +485,13 @@ export default function App() {
                 annotationSignature: signature,
               });
             } catch (flattenErr) {
-              const msg = flattenErr instanceof Error ? flattenErr.message : '';
+              const msg = flattenErr instanceof Error ? flattenErr.message : String(flattenErr);
               if (msg.includes('DRIVE_SOURCE_UNAVAILABLE')) {
                 needsCodeGsUpdateForOldImage = true;
-                updatedImages.push(img);
-              } else {
-                throw flattenErr;
+              } else if (!driveExportWarning) {
+                driveExportWarning = msg;
               }
+              updatedImages.push(img);
             }
           } else if (!signature && img.annotatedImageSrc) {
             await trashDriveImage(img.annotatedImageSrc, authUser.token);
@@ -504,24 +510,31 @@ export default function App() {
 
       setSteps(packagedSteps);
 
+      if (annotatedUploadsCount > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
       const res = await saveGuide(editingGuideId, trimmedTitle, packagedSteps, authUser.token);
       if (res?.id) {
         setEditingGuideId(res.id);
       }
+      await new Promise((resolve) => setTimeout(resolve, 200));
       await refreshGuides();
       setSaveFeedback({
         type: 'ok',
         text: isAppsScriptHosted()
-          ? needsCodeGsUpdateForOldImage
-            ? 'Saved to Google Sheets (re-deploy Code.gs to also export edited copies of older Drive images)'
-            : annotatedUploadsCount > 0
-              ? 'Saved to Google Sheets & edited image(s) saved to Drive'
-              : 'Saved to Google Sheets'
+          ? driveExportWarning
+            ? `Saved to Google Sheets (edited Drive image export skipped: ${driveExportWarning})`
+            : needsCodeGsUpdateForOldImage
+              ? 'Saved to Google Sheets (re-deploy Code.gs to also export edited copies of older Drive images)'
+              : annotatedUploadsCount > 0
+                ? 'Saved to Google Sheets & edited image(s) saved to Drive'
+                : 'Saved to Google Sheets'
           : 'Saved in browser preview only — connect Apps Script URL in Settings before sharing links',
       });
       setTimeout(() => {
         setSaveFeedback((curr) => (curr?.type === 'ok' ? null : curr));
-      }, 4200);
+      }, 4800);
     } catch (err) {
       setSaveFeedback({
         type: 'err',
@@ -696,15 +709,44 @@ export default function App() {
     });
   }
 
-  function handleMoveStepImageUp(stepId: string, imgIndex: number) {
-    if (imgIndex <= 0) return;
+  async function handleAddCollageToStep(stepId: string, dataUrl: string, fileName: string) {
+    setUploadErrors((prev) => ({...prev, [stepId]: ''}));
+    const driveOrPreviewUrl = await uploadImageToDrive(
+      dataUrl,
+      fileName,
+      authUser?.token || '',
+    );
+    rawDataUrlCacheRef.current[driveOrPreviewUrl] = dataUrl;
+    const collageImg: StepImage = {
+      id: `img-${stepId}-${Date.now()}-collage`,
+      imageSrc: driveOrPreviewUrl,
+      imageName: fileName,
+      instructions: '',
+      imgWidth: 1400,
+      imgHeight: 788,
+      arrows: [],
+      markers: [],
+      shapes: [],
+    };
+    setSteps((prev) =>
+      prev.map((s) => {
+        if (s.id !== stepId) return s;
+        return syncStepPrimaryImage(s, [...getStepImages(s), collageImg]);
+      }),
+    );
+    setSelectedImageByStep((prev) => ({...prev, [stepId]: collageImg.id}));
+  }
+
+  function handleMoveStepImage(stepId: string, imgIndex: number, delta: -1 | 1) {
+    const targetIdx = imgIndex + delta;
+    if (targetIdx < 0) return;
     setSteps((prev) =>
       prev.map((s) => {
         if (s.id !== stepId) return s;
         const list = [...getStepImages(s)];
-        if (imgIndex >= list.length) return s;
-        const swapped = list[imgIndex - 1];
-        list[imgIndex - 1] = list[imgIndex];
+        if (targetIdx >= list.length) return s;
+        const swapped = list[targetIdx];
+        list[targetIdx] = list[imgIndex];
         list[imgIndex] = swapped;
         return syncStepPrimaryImage(s, list);
       }),
@@ -1781,6 +1823,16 @@ export default function App() {
                               </span>
                             </button>
 
+                            <button
+                              type="button"
+                              disabled={isUploading}
+                              onClick={() => setCollageStepId(activeStep.id)}
+                              className="btn-secondary px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                            >
+                              <LayoutGrid className="w-3.5 h-3.5" />
+                              <span>Make Collage</span>
+                            </button>
+
                             {activeImg && (
                               <button
                                 type="button"
@@ -1893,13 +1945,26 @@ export default function App() {
                                         <button
                                           type="button"
                                           onClick={() =>
-                                            handleMoveStepImageUp(activeStep.id, imgIdx)
+                                            handleMoveStepImage(activeStep.id, imgIdx, -1)
                                           }
                                           aria-label={`Move Image ${imgIdx + 1} up`}
                                           title="Move up"
                                           className="btn-secondary p-1.5 text-xs cursor-pointer"
                                         >
                                           <ArrowUp className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                      {imgIdx < stepImages.length - 1 && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleMoveStepImage(activeStep.id, imgIdx, 1)
+                                          }
+                                          aria-label={`Move Image ${imgIdx + 1} down`}
+                                          title="Move down"
+                                          className="btn-secondary p-1.5 text-xs cursor-pointer"
+                                        >
+                                          <ArrowDown className="w-3.5 h-3.5" />
                                         </button>
                                       )}
                                       <button
@@ -2286,6 +2351,17 @@ export default function App() {
                                     type="button"
                                     onClick={() => {
                                       setActiveEditStepId(step.id);
+                                      setCollageStepId(step.id);
+                                    }}
+                                    className="btn-secondary px-3.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <LayoutGrid className="w-3.5 h-3.5" />
+                                    <span>Make Collage</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveEditStepId(step.id);
                                       handleLoadSampleForStep(step.id);
                                     }}
                                     className="btn-secondary px-3.5 py-1.5 text-xs font-medium cursor-pointer"
@@ -2413,6 +2489,25 @@ export default function App() {
           </form>
         </div>
       )}
+
+      <CollageBuilderModal
+        open={Boolean(collageStepId)}
+        stepTitle={steps.find((s) => s.id === collageStepId)?.title || 'Current Step'}
+        existingStepImages={(() => {
+          const targetStep = steps.find((s) => s.id === collageStepId);
+          return targetStep ? getStepImages(targetStep) : [];
+        })()}
+        getCachedDataUrl={(src) => rawDataUrlCacheRef.current[src]}
+        resolveBaseDataUrl={async (src) =>
+          rawDataUrlCacheRef.current[src] ||
+          (await getImageBase64FromDrive(src, authUser?.token || ''))
+        }
+        onClose={() => setCollageStepId(null)}
+        onConfirmCollage={async (dataUrl, fileName) => {
+          if (!collageStepId) return;
+          await handleAddCollageToStep(collageStepId, dataUrl, fileName);
+        }}
+      />
 
       <ExportHtmlModal open={exportOpen} onClose={() => setExportOpen(false)} />
     </div>
