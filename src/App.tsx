@@ -162,6 +162,8 @@ export default function App() {
   const [savingGuide, setSavingGuide] = useState(false);
   const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
   const [saveFeedback, setSaveFeedback] = useState<{type: 'ok' | 'err'; text: string} | null>(null);
+  const [draggedStepId, setDraggedStepId] = useState<string | null>(null);
+  const [dragOverStepId, setDragOverStepId] = useState<string | null>(null);
 
   // Shared UI state
   const [wallpaperLoaded, setWallpaperLoaded] = useState(true);
@@ -607,6 +609,45 @@ export default function App() {
 
   function handleUpdateStep(stepId: string, patch: Partial<GuideStep>) {
     setSteps((prev) => prev.map((s) => (s.id === stepId ? {...s, ...patch} : s)));
+  }
+
+  function handleMoveStep(stepId: string, delta: -1 | 1) {
+    let moved = false;
+    setSteps((prev) => {
+      const idx = prev.findIndex((s) => s.id === stepId);
+      const targetIdx = idx + delta;
+      if (idx < 0 || targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const temp = next[targetIdx];
+      next[targetIdx] = next[idx];
+      next[idx] = temp;
+      moved = true;
+      return next;
+    });
+    if (moved) {
+      setActiveEditStepId(stepId);
+      scrollPreviewToStep(stepId);
+    }
+  }
+
+  function handleSwapSteps(sourceId: string, targetId: string) {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    let swapped = false;
+    setSteps((prev) => {
+      const fromIdx = prev.findIndex((s) => s.id === sourceId);
+      const toIdx = prev.findIndex((s) => s.id === targetId);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
+      const next = [...prev];
+      const temp = next[fromIdx];
+      next[fromIdx] = next[toIdx];
+      next[toIdx] = temp;
+      swapped = true;
+      return next;
+    });
+    if (swapped) {
+      setActiveEditStepId(sourceId);
+      scrollPreviewToStep(sourceId);
+    }
   }
 
   async function handleStepImageUpload(stepId: string, e: ChangeEvent<HTMLInputElement>) {
@@ -1692,21 +1733,60 @@ export default function App() {
                     >
                       {steps.map((s, sIdx) => {
                         const isCurrent = activeStep?.id === s.id;
+                        const isDragTarget =
+                          dragOverStepId === s.id && draggedStepId !== null && draggedStepId !== s.id;
                         return (
                           <button
                             key={s.id}
                             type="button"
                             role="tab"
                             aria-selected={isCurrent}
+                            draggable={steps.length > 1}
+                            onDragStart={(e) => {
+                              setDraggedStepId(s.id);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', s.id);
+                            }}
+                            onDragOver={(e) => {
+                              if (!draggedStepId || draggedStepId === s.id) return;
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = 'move';
+                              if (dragOverStepId !== s.id) setDragOverStepId(s.id);
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverStepId === s.id) setDragOverStepId(null);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              const srcId = draggedStepId || e.dataTransfer.getData('text/plain');
+                              handleSwapSteps(srcId, s.id);
+                              setDraggedStepId(null);
+                              setDragOverStepId(null);
+                            }}
+                            onDragEnd={() => {
+                              setDraggedStepId(null);
+                              setDragOverStepId(null);
+                            }}
+                            title={
+                              steps.length > 1
+                                ? 'Click to edit · Drag onto another step to swap'
+                                : 'Step 1'
+                            }
                             onClick={() => handleSelectEditStep(s.id, true)}
                             className={`px-2.5 py-1 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer tabular-nums transition-colors ${
                               isCurrent ? 'btn-primary' : 'btn-secondary'
                             }`}
-                            style={
-                              isCurrent
-                                ? {borderColor: 'var(--accent-gold)', color: 'var(--text-main)'}
-                                : {color: 'var(--text-muted)'}
-                            }
+                            style={{
+                              borderColor: isDragTarget
+                                ? 'var(--accent-gold)'
+                                : isCurrent
+                                  ? 'var(--accent-gold)'
+                                  : undefined,
+                              color: isCurrent || isDragTarget ? 'var(--text-main)' : 'var(--text-muted)',
+                              opacity: draggedStepId === s.id ? 0.55 : 1,
+                              outline: isDragTarget ? '1px dashed var(--accent-gold)' : undefined,
+                              outlineOffset: isDragTarget ? '2px' : undefined,
+                            }}
                           >
                             Step {sIdx + 1}
                           </button>
@@ -1719,19 +1799,45 @@ export default function App() {
                   {activeStep && (
                     <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1">
                       <div className="callout-box p-4 sm:p-5 space-y-3.5 min-h-full">
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="label-kicker tabular-nums">
                             Step {activeStepIndex + 1}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveStep(activeStep.id)}
-                            disabled={steps.length <= 1}
-                            className="btn-secondary px-2.5 py-1 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>Remove Step</span>
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            {steps.length > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveStep(activeStep.id, -1)}
+                                  disabled={activeStepIndex <= 0}
+                                  aria-label={`Move Step ${activeStepIndex + 1} earlier`}
+                                  title="Move step earlier"
+                                  className="btn-secondary p-1.5 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoveStep(activeStep.id, 1)}
+                                  disabled={activeStepIndex >= steps.length - 1}
+                                  aria-label={`Move Step ${activeStepIndex + 1} later`}
+                                  title="Move step later"
+                                  className="btn-secondary p-1.5 text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveStep(activeStep.id)}
+                              disabled={steps.length <= 1}
+                              className="btn-secondary px-2.5 py-1 text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Remove Step</span>
+                            </button>
+                          </div>
                         </div>
 
                         <div>
@@ -2216,7 +2322,7 @@ export default function App() {
                             <h3 className="label-kicker text-sm">
                               {step.title.trim() || `Step ${idx + 1}`}
                             </h3>
-                            <div className="flex items-center gap-3">
+                            <div className="flex items-center gap-2">
                               {isDrawingInStep && stepImagesForPreview.length > 0 && (
                                 <span
                                   className="text-xs font-medium"
@@ -2227,10 +2333,34 @@ export default function App() {
                                     : `Drag across image to draw ${previewTool}`}
                                 </span>
                               )}
+                              {steps.length > 1 && (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveStep(step.id, -1)}
+                                    disabled={idx <= 0}
+                                    aria-label={`Move Step ${idx + 1} up`}
+                                    title="Move step up"
+                                    className="btn-secondary p-1 text-xs cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveStep(step.id, 1)}
+                                    disabled={idx >= steps.length - 1}
+                                    aria-label={`Move Step ${idx + 1} down`}
+                                    title="Move step down"
+                                    className="btn-secondary p-1 text-xs cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => handleSelectEditStep(step.id, false)}
-                                className="text-xs font-semibold cursor-pointer hover:underline whitespace-nowrap shrink-0"
+                                className="text-xs font-semibold cursor-pointer hover:underline whitespace-nowrap shrink-0 ml-1"
                                 style={{
                                   color: isEditingThisStep
                                     ? 'var(--accent-gold)'

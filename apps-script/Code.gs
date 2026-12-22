@@ -154,10 +154,42 @@ function jsonOut_(payload) {
  * and Drive screenshot folder exist. Auto-creates anything missing!
  */
 function ensureDatabase_() {
+  var props = PropertiesService.getScriptProperties();
+  var cache = CacheService.getScriptCache();
+  var fastSs = null;
+
+  if (SPREADSHEET_ID) {
+    fastSs = SpreadsheetApp.openById(SPREADSHEET_ID);
+  } else {
+    var fastId = props.getProperty(PROP_SHEET_ID);
+    if (fastId) {
+      try {
+        fastSs = SpreadsheetApp.openById(fastId);
+      } catch (ignoreFast) {
+        fastSs = null;
+      }
+    }
+  }
+
+  if (fastSs && cache.get('db_ready:' + fastSs.getId()) === '1') {
+    var fastCred = fastSs.getSheetByName(CREDENTIALS_TAB);
+    var fastGuides = fastSs.getSheetByName(GUIDES_TAB);
+    if (fastCred && fastGuides) {
+      return {
+        spreadsheet: fastSs,
+        credSheet: fastCred,
+        guidesSheet: fastGuides,
+        createdNewSheet: false
+      };
+    }
+  }
+
   var lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  var hasLock = lock.tryLock(15000);
+  if (!hasLock) {
+    throw new Error('Server busy initializing database. Please retry in a few seconds.');
+  }
   try {
-    var props = PropertiesService.getScriptProperties();
     var ss = null;
     var createdNewSheet = false;
 
@@ -233,6 +265,8 @@ function ensureDatabase_() {
       }
     }
 
+    cache.put('db_ready:' + ss.getId(), '1', 21600);
+
     return {
       spreadsheet: ss,
       credSheet: credSheet,
@@ -245,32 +279,45 @@ function ensureDatabase_() {
 }
 
 function ensureDriveFolder_() {
-  var lock = LockService.getScriptLock();
-  lock.waitLock(15000);
-  try {
-    var props = PropertiesService.getScriptProperties();
-    var folder = null;
+  var props = PropertiesService.getScriptProperties();
 
-    if (DRIVE_FOLDER_ID && DRIVE_FOLDER_ID !== 'PASTE_YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE') {
-      folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
-      return folder;
+  if (DRIVE_FOLDER_ID && DRIVE_FOLDER_ID !== 'PASTE_YOUR_GOOGLE_DRIVE_FOLDER_ID_HERE') {
+    return DriveApp.getFolderById(DRIVE_FOLDER_ID);
+  }
+
+  var fastFolderId = props.getProperty(PROP_FOLDER_ID);
+  if (fastFolderId) {
+    try {
+      var existingFolder = DriveApp.getFolderById(fastFolderId);
+      if (!existingFolder.isTrashed()) {
+        return existingFolder;
+      }
+    } catch (ignoreFastFolder) {
+      // Fall through to locked creation
     }
+  }
 
+  var lock = LockService.getScriptLock();
+  var hasLock = lock.tryLock(15000);
+  if (!hasLock) {
+    throw new Error('Server busy preparing Drive folder. Please retry in a few seconds.');
+  }
+  try {
     var savedFolderId = props.getProperty(PROP_FOLDER_ID);
     if (savedFolderId) {
       try {
-        folder = DriveApp.getFolderById(savedFolderId);
+        var folder = DriveApp.getFolderById(savedFolderId);
         if (!folder.isTrashed()) {
           return folder;
         }
       } catch (ignore) {
-        folder = null;
+        // Create replacement folder below
       }
     }
 
-    folder = DriveApp.createFolder('Metrio Group Guide Screenshots');
-    props.setProperty(PROP_FOLDER_ID, folder.getId());
-    return folder;
+    var newFolder = DriveApp.createFolder('Metrio Group Guide Screenshots');
+    props.setProperty(PROP_FOLDER_ID, newFolder.getId());
+    return newFolder;
   } finally {
     lock.releaseLock();
   }

@@ -1153,17 +1153,65 @@
         if (currentStep) activeEditStepId = currentStep.id;
 
         if (stepTabBar) {
+          var draggedStepTabId = null;
           steps.forEach(function (s, sIdx) {
             var tabBtn = document.createElement('button');
             tabBtn.type = 'button';
             tabBtn.className = 'step-tab-btn' + (currentStep && currentStep.id === s.id ? ' active' : '');
             tabBtn.textContent = 'Step ' + (sIdx + 1);
+            tabBtn.draggable = steps.length > 1;
+            tabBtn.title = steps.length > 1 ? 'Click to edit · Drag onto another step to swap' : 'Step 1';
+            tabBtn.addEventListener('dragstart', function (e) {
+              draggedStepTabId = s.id;
+              if (e.dataTransfer) {
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', s.id);
+              }
+            });
+            tabBtn.addEventListener('dragover', function (e) {
+              if (!draggedStepTabId || draggedStepTabId === s.id) return;
+              e.preventDefault();
+              tabBtn.style.outline = '1px dashed var(--accent-gold)';
+            });
+            tabBtn.addEventListener('dragleave', function () {
+              tabBtn.style.outline = '';
+            });
+            tabBtn.addEventListener('drop', function (e) {
+              e.preventDefault();
+              tabBtn.style.outline = '';
+              var srcId = draggedStepTabId || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
+              draggedStepTabId = null;
+              if (!srcId || srcId === s.id) return;
+              var fromIdx = steps.findIndex(function (x) { return x.id === srcId; });
+              var toIdx = steps.findIndex(function (x) { return x.id === s.id; });
+              if (fromIdx < 0 || toIdx < 0) return;
+              var tmp = steps[fromIdx];
+              steps[fromIdx] = steps[toIdx];
+              steps[toIdx] = tmp;
+              activeEditStepId = srcId;
+              renderWorkspace({ scrollToStepId: srcId });
+            });
+            tabBtn.addEventListener('dragend', function () {
+              draggedStepTabId = null;
+              tabBtn.style.outline = '';
+            });
             tabBtn.addEventListener('click', function () {
               activeEditStepId = s.id;
               renderWorkspace({ scrollToStepId: s.id });
             });
             stepTabBar.appendChild(tabBtn);
           });
+        }
+
+        function moveStepBy(stepId, delta) {
+          var idx = steps.findIndex(function (x) { return x.id === stepId; });
+          var targetIdx = idx + delta;
+          if (idx < 0 || targetIdx < 0 || targetIdx >= steps.length) return;
+          var tmp = steps[targetIdx];
+          steps[targetIdx] = steps[idx];
+          steps[idx] = tmp;
+          activeEditStepId = stepId;
+          renderWorkspace({ scrollToStepId: stepId });
         }
 
         var stepTitleInputEl = null;
@@ -1181,8 +1229,30 @@
             block.className = 'step-editor-block';
 
             var top = document.createElement('div');
-            top.style.display = 'flex'; top.style.justifyContent = 'space-between'; top.style.marginBottom = '10px';
+            top.style.display = 'flex'; top.style.justifyContent = 'space-between'; top.style.alignItems = 'center'; top.style.gap = '8px'; top.style.marginBottom = '10px';
             top.innerHTML = '<span class="label-kicker" style="margin:0;">Step ' + (index + 1) + '</span>';
+
+            var topActions = document.createElement('div');
+            topActions.style.display = 'flex'; topActions.style.alignItems = 'center'; topActions.style.gap = '6px';
+
+            if (steps.length > 1) {
+              var moveUpBtn = document.createElement('button');
+              moveUpBtn.type = 'button'; moveUpBtn.className = 'btn-subtle';
+              moveUpBtn.style.padding = '5px 9px'; moveUpBtn.style.fontSize = '0.76rem';
+              moveUpBtn.textContent = 'Move Up';
+              moveUpBtn.disabled = index <= 0;
+              moveUpBtn.addEventListener('click', function () { moveStepBy(step.id, -1); });
+              topActions.appendChild(moveUpBtn);
+
+              var moveDnBtn = document.createElement('button');
+              moveDnBtn.type = 'button'; moveDnBtn.className = 'btn-subtle';
+              moveDnBtn.style.padding = '5px 9px'; moveDnBtn.style.fontSize = '0.76rem';
+              moveDnBtn.textContent = 'Move Down';
+              moveDnBtn.disabled = index >= steps.length - 1;
+              moveDnBtn.addEventListener('click', function () { moveStepBy(step.id, 1); });
+              topActions.appendChild(moveDnBtn);
+            }
+
             var rm = document.createElement('button');
             rm.type = 'button'; rm.className = 'btn-subtle'; rm.textContent = 'Remove Step';
             rm.disabled = steps.length <= 1;
@@ -1194,7 +1264,8 @@
               activeEditStepId = nextFocus ? nextFocus.id : null;
               renderWorkspace();
             });
-            top.appendChild(rm);
+            topActions.appendChild(rm);
+            top.appendChild(topActions);
             block.appendChild(top);
 
             var tIn = document.createElement('input');
@@ -1532,8 +1603,34 @@
             renderWorkspace();
           });
 
+          var pvControls = document.createElement('div');
+          pvControls.style.display = 'flex';
+          pvControls.style.alignItems = 'center';
+          pvControls.style.gap = '6px';
+
+          if (steps.length > 1) {
+            var pvUp = document.createElement('button');
+            pvUp.type = 'button'; pvUp.className = 'btn-subtle';
+            pvUp.style.padding = '3px 7px'; pvUp.style.fontSize = '0.72rem';
+            pvUp.textContent = '↑';
+            pvUp.title = 'Move step up';
+            pvUp.disabled = index <= 0;
+            pvUp.addEventListener('click', function () { moveStepBy(step.id, -1); });
+            pvControls.appendChild(pvUp);
+
+            var pvDn = document.createElement('button');
+            pvDn.type = 'button'; pvDn.className = 'btn-subtle';
+            pvDn.style.padding = '3px 7px'; pvDn.style.fontSize = '0.72rem';
+            pvDn.textContent = '↓';
+            pvDn.title = 'Move step down';
+            pvDn.disabled = index >= steps.length - 1;
+            pvDn.addEventListener('click', function () { moveStepBy(step.id, 1); });
+            pvControls.appendChild(pvDn);
+          }
+
+          pvControls.appendChild(pvEditBtn);
           pvHeader.appendChild(pvTitle);
-          pvHeader.appendChild(pvEditBtn);
+          pvHeader.appendChild(pvControls);
           pv.appendChild(pvHeader);
 
           if (step.images.length > 0) {

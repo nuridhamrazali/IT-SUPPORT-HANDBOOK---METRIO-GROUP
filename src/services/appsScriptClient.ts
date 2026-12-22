@@ -296,9 +296,14 @@ async function parseAppsScriptResponse<T>(response: Response): Promise<T> {
   }
 }
 
-function isTransientNetworkFailure(err: unknown): boolean {
+function isLockTimeoutFailure(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /failed to fetch|networkerror|load failed/i.test(msg);
+  return /lock timeout|holding the lock|server busy/i.test(msg);
+}
+
+function isRetryableFailure(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /failed to fetch|networkerror|load failed/i.test(msg) || isLockTimeoutFailure(err);
 }
 
 function waitMs(ms: number): Promise<void> {
@@ -316,6 +321,11 @@ function formatRemoteNetworkError(err: unknown, action?: string, bodySize?: numb
     const label = action ? ` [${action}]` : '';
     return new Error(
       `Blocked or unreachable from browser (CORS/network${label}). Verify your Apps Script Web App is deployed with "Execute as: Me" and "Who has access: Anyone" (not "Only myself" or "Anyone within organization"), and uses the /exec URL.`,
+    );
+  }
+  if (isLockTimeoutFailure(err)) {
+    return new Error(
+      'Google Apps Script was busy with another request (Lock timeout). Wait a few seconds and try again — or update Code.gs from Admin Dashboard → Apps Script Code to remove script lock delays.',
     );
   }
   return err instanceof Error ? err : new Error(msg);
@@ -347,7 +357,7 @@ async function callRemotePost<T>(action: string, payload: Record<string, unknown
     throw new Error('Apps Script Web App URL is not configured.');
   }
   const bodyStr = JSON.stringify({action, ...payload});
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const response = await fetch(runtimeEndpointUrl, {
         method: 'POST',
@@ -362,8 +372,8 @@ async function callRemotePost<T>(action: string, payload: Record<string, unknown
       }
       return json.data as T;
     } catch (err) {
-      if (attempt === 0 && isTransientNetworkFailure(err)) {
-        await waitMs(650);
+      if (attempt < 2 && isRetryableFailure(err)) {
+        await waitMs(isLockTimeoutFailure(err) ? 1400 * (attempt + 1) : 650);
         continue;
       }
       throw formatRemoteNetworkError(err, action, bodyStr.length);
@@ -377,7 +387,7 @@ async function callRemoteGetGuides(): Promise<SheetGuideRow[]> {
     throw new Error('Apps Script Web App URL is not configured.');
   }
   const sep = runtimeEndpointUrl.includes('?') ? '&' : '?';
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const response = await fetch(`${runtimeEndpointUrl}${sep}action=guides`, {redirect: 'follow'});
       const json = await parseAppsScriptResponse<{
@@ -390,8 +400,8 @@ async function callRemoteGetGuides(): Promise<SheetGuideRow[]> {
       }
       return json.guides || [];
     } catch (err) {
-      if (attempt === 0 && isTransientNetworkFailure(err)) {
-        await waitMs(650);
+      if (attempt < 2 && isRetryableFailure(err)) {
+        await waitMs(isLockTimeoutFailure(err) ? 1400 * (attempt + 1) : 650);
         continue;
       }
       throw formatRemoteNetworkError(err, 'guides');
