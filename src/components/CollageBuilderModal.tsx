@@ -27,6 +27,8 @@ export type CollageLayoutId =
   | 'stacked'
   | 'one-plus-two'
   | 'two-plus-one'
+  | 'two-portrait-top'
+  | 'landscape-top-two-portrait'
   | 'three-columns'
   | 'grid-2x2';
 
@@ -62,9 +64,29 @@ interface CollageBuilderModalProps {
   onConfirmCollage: (dataUrl: string, fileName: string) => Promise<void>;
 }
 
-const LAYOUT_PRESETS: {id: CollageLayoutId; label: string; slots: number}[] = [
+const LAYOUT_PRESETS: {
+  id: CollageLayoutId;
+  label: string;
+  slots: number;
+  defaultAspect?: CollageAspectId;
+  slotHints?: string[];
+}[] = [
   {id: 'side-by-side', label: '2 Side-by-Side', slots: 2},
   {id: 'stacked', label: '2 Stacked', slots: 2},
+  {
+    id: 'two-portrait-top',
+    label: '2 Portrait + 1 Land.',
+    slots: 3,
+    defaultAspect: '3:4',
+    slotHints: ['Portrait', 'Portrait', 'Landscape'],
+  },
+  {
+    id: 'landscape-top-two-portrait',
+    label: '1 Land. + 2 Portrait',
+    slots: 3,
+    defaultAspect: '3:4',
+    slotHints: ['Landscape', 'Portrait', 'Portrait'],
+  },
   {id: 'one-plus-two', label: '1 Left + 2 Right', slots: 3},
   {id: 'two-plus-one', label: '2 Left + 1 Right', slots: 3},
   {id: 'three-columns', label: '3 Columns', slots: 3},
@@ -135,6 +157,28 @@ function computeSlotRects(
       {x: pad, y: pad, w: leftW, h: leftH},
       {x: pad, y: pad + leftH + gap, w: leftW, h: leftH},
       {x: pad + leftW + gap, y: pad, w: rightW, h: innerH},
+    ];
+  }
+
+  if (layout === 'two-portrait-top') {
+    const topH = (innerH - gap) * 0.6;
+    const bottomH = innerH - gap - topH;
+    const colW = (innerW - gap) / 2;
+    return [
+      {x: pad, y: pad, w: colW, h: topH},
+      {x: pad + colW + gap, y: pad, w: colW, h: topH},
+      {x: pad, y: pad + topH + gap, w: innerW, h: bottomH},
+    ];
+  }
+
+  if (layout === 'landscape-top-two-portrait') {
+    const topH = (innerH - gap) * 0.4;
+    const bottomH = innerH - gap - topH;
+    const colW = (innerW - gap) / 2;
+    return [
+      {x: pad, y: pad, w: innerW, h: topH},
+      {x: pad, y: pad + topH + gap, w: colW, h: bottomH},
+      {x: pad + colW + gap, y: pad + topH + gap, w: colW, h: bottomH},
     ];
   }
 
@@ -689,6 +733,12 @@ export function CollageBuilderModal({
                 className="relative w-full max-w-[740px] overflow-hidden select-none"
                 style={{
                   aspectRatio: `${activeAspectMeta.outW} / ${activeAspectMeta.outH}`,
+                  maxWidth:
+                    activeAspectMeta.ratio < 1
+                      ? '400px'
+                      : activeAspectMeta.ratio === 1
+                        ? '520px'
+                        : '740px',
                   backgroundColor: bgColor,
                   borderRadius: 'var(--radius-md)',
                   border: '1px solid var(--glass-border)',
@@ -771,9 +821,17 @@ export function CollageBuilderModal({
                             className="w-4 h-4 mb-1 opacity-60"
                             style={{color: 'var(--text-muted)'}}
                           />
-                          <span className="text-xs" style={{color: 'var(--text-muted)'}}>
+                          <span className="text-xs font-medium" style={{color: 'var(--text-muted)'}}>
                             Slot {slotIdx + 1}
                           </span>
+                          {activeLayoutMeta.slotHints?.[slotIdx] && (
+                            <span
+                              className="text-[11px] opacity-80 mt-0.5"
+                              style={{color: 'var(--accent-gold)'}}
+                            >
+                              {activeLayoutMeta.slotHints[slotIdx]}
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -802,7 +860,12 @@ export function CollageBuilderModal({
                     <button
                       key={preset.id}
                       type="button"
-                      onClick={() => setLayout(preset.id)}
+                      onClick={() => {
+                        setLayout(preset.id);
+                        if (preset.defaultAspect && (aspect === '16:9' || aspect === '4:3')) {
+                          setAspect(preset.defaultAspect);
+                        }
+                      }}
                       className={`px-2.5 py-2 text-xs font-semibold text-left whitespace-nowrap cursor-pointer ${
                         active ? 'btn-primary' : 'btn-secondary'
                       }`}

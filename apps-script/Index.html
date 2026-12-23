@@ -2164,6 +2164,8 @@
       var COLLAGE_LAYOUTS = [
         { id: 'side-by-side', label: '2 Side-by-Side', slots: 2 },
         { id: 'stacked', label: '2 Stacked', slots: 2 },
+        { id: 'two-portrait-top', label: '2 Portrait + 1 Land.', slots: 3, defaultAspect: '3:4', slotHints: ['Portrait', 'Portrait', 'Landscape'] },
+        { id: 'landscape-top-two-portrait', label: '1 Land. + 2 Portrait', slots: 3, defaultAspect: '3:4', slotHints: ['Landscape', 'Portrait', 'Portrait'] },
         { id: 'one-plus-two', label: '1 Left + 2 Right', slots: 3 },
         { id: 'grid-2x2', label: '4 Grid (2x2)', slots: 4 }
       ];
@@ -2189,6 +2191,26 @@
         if (layout === 'stacked') {
           var sh = (ih - gap) / 2;
           return [{ x: pad, y: pad, w: iw, h: sh }, { x: pad, y: pad + sh + gap, w: iw, h: sh }];
+        }
+        if (layout === 'two-portrait-top') {
+          var tH = (ih - gap) * 0.6;
+          var bH = ih - gap - tH;
+          var pW = (iw - gap) / 2;
+          return [
+            { x: pad, y: pad, w: pW, h: tH },
+            { x: pad + pW + gap, y: pad, w: pW, h: tH },
+            { x: pad, y: pad + tH + gap, w: iw, h: bH }
+          ];
+        }
+        if (layout === 'landscape-top-two-portrait') {
+          var lH = (ih - gap) * 0.4;
+          var prH = ih - gap - lH;
+          var prW = (iw - gap) / 2;
+          return [
+            { x: pad, y: pad, w: iw, h: lH },
+            { x: pad, y: pad + lH + gap, w: prW, h: prH },
+            { x: pad + prW + gap, y: pad + lH + gap, w: prW, h: prH }
+          ];
         }
         if (layout === 'one-plus-two') {
           var lw = (iw - gap) * 0.54;
@@ -2234,6 +2256,7 @@
         var layoutMeta = COLLAGE_LAYOUTS.filter(function (l) { return l.id === collageState.layout; })[0] || COLLAGE_LAYOUTS[0];
         var aspectMeta = COLLAGE_ASPECTS.filter(function (a) { return a.id === collageState.aspect; })[0] || COLLAGE_ASPECTS[0];
         collageStage.style.aspectRatio = aspectMeta.outW + ' / ' + aspectMeta.outH;
+        collageStage.style.maxWidth = aspectMeta.id === '3:4' ? '360px' : (aspectMeta.id === '1:1' ? '440px' : '100%');
         collageSlotCount.textContent = collageState.items.length + ' / ' + layoutMeta.slots + ' slots';
 
         collageLayoutBtns.innerHTML = '';
@@ -2243,7 +2266,13 @@
           b.className = l.id === collageState.layout ? 'btn-primary' : 'btn-subtle';
           b.style.fontSize = '0.75rem'; b.style.padding = '6px 8px';
           b.textContent = l.label;
-          b.addEventListener('click', function () { collageState.layout = l.id; renderCollageModal(); });
+          b.addEventListener('click', function () {
+            collageState.layout = l.id;
+            if (l.defaultAspect && (collageState.aspect === '16:9' || collageState.aspect === '4:3')) {
+              collageState.aspect = l.defaultAspect;
+            }
+            renderCollageModal();
+          });
           collageLayoutBtns.appendChild(b);
         });
 
@@ -2343,7 +2372,8 @@
                 renderCollageInspector();
               });
             } else {
-              slot.innerHTML = '<div style="width:100%;height:100%;display:grid;place-items:center;font-size:0.75rem;color:var(--text-muted);">Slot ' + (idx + 1) + '</div>';
+              var hint = (layoutMeta.slotHints && layoutMeta.slotHints[idx]) ? ('<div style="font-size:0.7rem;color:var(--accent-gold);margin-top:2px;">' + layoutMeta.slotHints[idx] + '</div>') : '';
+              slot.innerHTML = '<div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:0.75rem;color:var(--text-muted);"><div>Slot ' + (idx + 1) + '</div>' + hint + '</div>';
               slot.addEventListener('click', function () { collageFileInput.click(); });
             }
             collageStage.appendChild(slot);
