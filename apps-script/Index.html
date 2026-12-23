@@ -2164,6 +2164,8 @@
       var COLLAGE_LAYOUTS = [
         { id: 'side-by-side', label: '2 Side-by-Side', slots: 2 },
         { id: 'stacked', label: '2 Stacked', slots: 2 },
+        { id: 'portrait-left-landscape-right', label: '1 Portrait + 1 Land.', slots: 2, defaultAspect: '16:9', slotHints: ['Portrait', 'Landscape'] },
+        { id: 'landscape-left-portrait-right', label: '1 Land. + 1 Portrait', slots: 2, defaultAspect: '16:9', slotHints: ['Landscape', 'Portrait'] },
         { id: 'two-portrait-top', label: '2 Portrait + 1 Land.', slots: 3, defaultAspect: '3:4', slotHints: ['Portrait', 'Portrait', 'Landscape'] },
         { id: 'landscape-top-two-portrait', label: '1 Land. + 2 Portrait', slots: 3, defaultAspect: '3:4', slotHints: ['Landscape', 'Portrait', 'Portrait'] },
         { id: 'one-plus-two', label: '1 Left + 2 Right', slots: 3 },
@@ -2191,6 +2193,22 @@
         if (layout === 'stacked') {
           var sh = (ih - gap) / 2;
           return [{ x: pad, y: pad, w: iw, h: sh }, { x: pad, y: pad + sh + gap, w: iw, h: sh }];
+        }
+        if (layout === 'portrait-left-landscape-right') {
+          var pLeftW = (iw - gap) * 0.31;
+          var lRightW = iw - gap - pLeftW;
+          return [
+            { x: pad, y: pad, w: pLeftW, h: ih },
+            { x: pad + pLeftW + gap, y: pad, w: lRightW, h: ih }
+          ];
+        }
+        if (layout === 'landscape-left-portrait-right') {
+          var lLeftW = (iw - gap) * 0.69;
+          var pRightW = iw - gap - lLeftW;
+          return [
+            { x: pad, y: pad, w: lLeftW, h: ih },
+            { x: pad + lLeftW + gap, y: pad, w: pRightW, h: ih }
+          ];
         }
         if (layout === 'two-portrait-top') {
           var tH = (ih - gap) * 0.6;
@@ -2268,7 +2286,7 @@
           b.textContent = l.label;
           b.addEventListener('click', function () {
             collageState.layout = l.id;
-            if (l.defaultAspect && (collageState.aspect === '16:9' || collageState.aspect === '4:3')) {
+            if (l.defaultAspect) {
               collageState.aspect = l.defaultAspect;
             }
             renderCollageModal();

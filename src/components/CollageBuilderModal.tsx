@@ -25,6 +25,8 @@ import {compressDataUrlForDrive} from './StepCanvasStage';
 export type CollageLayoutId =
   | 'side-by-side'
   | 'stacked'
+  | 'portrait-left-landscape-right'
+  | 'landscape-left-portrait-right'
   | 'one-plus-two'
   | 'two-plus-one'
   | 'two-portrait-top'
@@ -73,6 +75,20 @@ const LAYOUT_PRESETS: {
 }[] = [
   {id: 'side-by-side', label: '2 Side-by-Side', slots: 2},
   {id: 'stacked', label: '2 Stacked', slots: 2},
+  {
+    id: 'portrait-left-landscape-right',
+    label: '1 Portrait + 1 Land.',
+    slots: 2,
+    defaultAspect: '16:9',
+    slotHints: ['Portrait', 'Landscape'],
+  },
+  {
+    id: 'landscape-left-portrait-right',
+    label: '1 Land. + 1 Portrait',
+    slots: 2,
+    defaultAspect: '16:9',
+    slotHints: ['Landscape', 'Portrait'],
+  },
   {
     id: 'two-portrait-top',
     label: '2 Portrait + 1 Land.',
@@ -135,6 +151,24 @@ function computeSlotRects(
     return [
       {x: pad, y: pad, w: innerW, h},
       {x: pad, y: pad + h + gap, w: innerW, h},
+    ];
+  }
+
+  if (layout === 'portrait-left-landscape-right') {
+    const portraitW = (innerW - gap) * 0.31;
+    const landscapeW = innerW - gap - portraitW;
+    return [
+      {x: pad, y: pad, w: portraitW, h: innerH},
+      {x: pad + portraitW + gap, y: pad, w: landscapeW, h: innerH},
+    ];
+  }
+
+  if (layout === 'landscape-left-portrait-right') {
+    const landscapeW = (innerW - gap) * 0.69;
+    const portraitW = innerW - gap - landscapeW;
+    return [
+      {x: pad, y: pad, w: landscapeW, h: innerH},
+      {x: pad + landscapeW + gap, y: pad, w: portraitW, h: innerH},
     ];
   }
 
@@ -862,7 +896,7 @@ export function CollageBuilderModal({
                       type="button"
                       onClick={() => {
                         setLayout(preset.id);
-                        if (preset.defaultAspect && (aspect === '16:9' || aspect === '4:3')) {
+                        if (preset.defaultAspect) {
                           setAspect(preset.defaultAspect);
                         }
                       }}
