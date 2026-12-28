@@ -27,6 +27,7 @@ import {
 import {AdminSettingsPanel} from './components/AdminSettingsPanel';
 import {CollageBuilderModal} from './components/CollageBuilderModal';
 import {ExportHtmlModal} from './components/ExportHtmlModal';
+import {PWAInstallButton} from './components/PWAInstallButton';
 import {
   CanvasTool,
   compressDataUrlForDrive,
@@ -975,6 +976,7 @@ export default function App() {
           )}
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton />
             {isAdmin ? (
               <button
                 type="button"
