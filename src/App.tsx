@@ -256,55 +256,6 @@ export default function App() {
     }
   }
 
-  // Render company logo inside a crisp circular white + gold-ringed favicon for browser tabs
-  useEffect(() => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const size = 64;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        const rootStyles = getComputedStyle(document.documentElement);
-        const bgWhite = rootStyles.getPropertyValue('--text-main').trim() || '#f8faf9';
-        const gold = rootStyles.getPropertyValue('--accent-gold').trim() || '#e2c78d';
-
-        ctx.beginPath();
-        ctx.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
-        ctx.fillStyle = bgWhite;
-        ctx.fill();
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = gold;
-        ctx.stroke();
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(size / 2, size / 2, size / 2 - 6, 0, Math.PI * 2);
-        ctx.clip();
-        const pad = 8;
-        ctx.drawImage(img, pad, pad, size - pad * 2, size - pad * 2);
-        ctx.restore();
-
-        const dataUrl = canvas.toDataURL('image/png');
-        let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
-        if (!link) {
-          link = document.createElement('link');
-          link.rel = 'icon';
-          document.head.appendChild(link);
-        }
-        link.type = 'image/png';
-        link.href = dataUrl;
-      } catch {
-        // Keep static <link rel="icon"> fallback from index.html
-      }
-    };
-    img.src = COMPANY_LOGO;
-  }, []);
-
   const readingGuide = useMemo(
     () => guides.find((g) => g.id === readingGuideId) ?? null,
     [guides, readingGuideId],
